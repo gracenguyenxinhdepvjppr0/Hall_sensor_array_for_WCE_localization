@@ -60,8 +60,8 @@ all: main-build
 main-build: hall_sensor_array.elf secondary-outputs
 
 # Tool invocations
-hall_sensor_array.elf hall_sensor_array.map: $(OBJS) $(USER_OBJS) C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Firmware\hall_sensor_array\STM32H743VITX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
-	arm-none-eabi-gcc -o "hall_sensor_array.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m7 -T"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Firmware\hall_sensor_array\STM32H743VITX_FLASH.ld" --specs=nosys.specs -Wl,-Map="hall_sensor_array.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv5-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
+hall_sensor_array.elf hall_sensor_array.map: $(OBJS) $(USER_OBJS) C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Firmware\STM32H743VITX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
+	arm-none-eabi-gcc -o "hall_sensor_array.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m7 -T"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Firmware\STM32H743VITX_FLASH.ld" --specs=nosys.specs -Wl,-Map="hall_sensor_array.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv5-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
 	@echo 'Finished building target: $@'
 	@echo ' '
 

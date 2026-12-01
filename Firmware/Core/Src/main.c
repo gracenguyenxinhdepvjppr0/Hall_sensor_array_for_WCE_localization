@@ -30,7 +30,7 @@ typedef struct { err_t err; uint32_t tx, rx; } fail_info_t;
                                          * từ trường đang đổi -> bỏ calib của cảm biến đó. Xem cal_spread[] để chỉnh. */
 #define CAL_STALE_C          5.0f       /* lệch nhiệt độ so với lúc calib > ngưỡng này -> báo nên calib lại */
 
-#define MAG_FILTER_ALPHA    0.05f
+#define MAG_FILTER_ALPHA    0.025f
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
