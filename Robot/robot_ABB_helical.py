@@ -404,7 +404,7 @@ if __name__=="__main__":
                 mx,my,mz
             ])
 
-            sensor_writer.writerow([sample_id, *avg_data])
+            sensor_writer.writerow([sample_id, *[round(float(value), 4) for value in avg_data]])
 
             coord_file.flush()
             sensor_file.flush()

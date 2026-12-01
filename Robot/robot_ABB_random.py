@@ -45,7 +45,7 @@ WORKSPACE_X_MIN, WORKSPACE_X_MAX = -195.0, -45.0
 WORKSPACE_Y_MIN, WORKSPACE_Y_MAX = 685.0, 835.0
 WORKSPACE_Z_MIN, WORKSPACE_Z_MAX = -63.5, -33.5
 
-TOTAL_RANDOM_POINTS = 150 #check again
+TOTAL_RANDOM_POINTS = 200 #check again
 
 # ==============================================================================
 # TIMING
@@ -373,7 +373,7 @@ if __name__=="__main__":
                 mx,my,mz
             ])
 
-            sensor_writer.writerow([sample_id, *avg_data])
+            sensor_writer.writerow([sample_id, *[round(float(value), 4) for value in avg_data]])
 
             coord_file.flush()
             sensor_file.flush()

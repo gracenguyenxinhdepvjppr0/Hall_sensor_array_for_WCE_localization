@@ -24,10 +24,15 @@ ORIGIN_OFFSET_Y = 0.120  # m
 SENSOR1_OFFSET_X = -ORIGIN_OFFSET_X  # Sensor 1 relative to new origin
 SENSOR1_OFFSET_Y = -ORIGIN_OFFSET_Y
 
+# Tool tip offset relative to the new origin, in meters.
+TOOL_OFFSET_X = -0.003
+TOOL_OFFSET_Y = 0.0
+TOOL_OFFSET_Z = 0.0985
+
 # Absolute robot-frame coordinate of the new origin, in meters.
-ORIGIN_X = SENSOR1_X_ABS + ORIGIN_OFFSET_X
-ORIGIN_Y = SENSOR1_Y_ABS + ORIGIN_OFFSET_Y
-ORIGIN_Z = SENSOR1_Z_ABS
+ORIGIN_X = SENSOR1_X_ABS + ORIGIN_OFFSET_X 
+ORIGIN_Y = SENSOR1_Y_ABS + ORIGIN_OFFSET_Y 
+ORIGIN_Z = SENSOR1_Z_ABS 
 
 # Sensor spacing (distance between adjacent sensors)
 DX = 0.030  # m (horizontal spacing, X axis)
@@ -175,24 +180,95 @@ def save_trajectory_start_poses_from_sensor1(coords, filename):
             "trajectory",
             "reference_sensor_id",
             "sensor1_x_mm", "sensor1_y_mm", "sensor1_z_mm",
-            "offset_x_mm", "offset_y_mm", "offset_z_mm",
+            "effective_offset_x_mm", "effective_offset_y_mm", "effective_offset_z_mm",
             "start_tooltip_x_mm", "start_tooltip_y_mm", "start_tooltip_z_mm",
         ])
 
-        for trajectory, (offset_x, offset_y, offset_z) in trajectory_offsets_mm:
-            start_x = round(sensor1_mm[0] + offset_x, 3)
-            start_y = round(sensor1_mm[1] + offset_y, 3)
-            start_z = round(sensor1_mm[2] + offset_z, 3)
+        for trajectory, nominal_offset_mm in trajectory_offsets_mm:
+            effective_offset_mm = np.asarray(nominal_offset_mm, dtype=float) - TOOL_OFFSET_MM
+            start_mm = np.round(sensor1_mm + effective_offset_mm, 3)
             writer.writerow([
                 trajectory,
                 1,
                 *sensor1_mm,
-                offset_x, offset_y, offset_z,
-                start_x, start_y, start_z,
+                *effective_offset_mm,
+                *start_mm,
             ])
 
     print(f"Saved trajectory start poses: {os.path.abspath(filename)}")
     print("Reference: Sensor 1 (top-left); units: mm")
+
+
+
+TOOL_OFFSET_MM = np.array([TOOL_OFFSET_X, TOOL_OFFSET_Y, TOOL_OFFSET_Z]) * 1000.0  # m -> mm; subtract from poses/workspaces
+WORKSPACE_Z_OFFSET_MM = 20.0
+
+
+def save_trajectory_workspace_bounds(sensor1_position_m, filename):
+    """Export each trajectory's absolute axis-aligned workspace bounds in mm.
+
+    Sensor 1 is supplied in meters. The workspace center is defined as
+    (x - 45, y + 45, z) relative to Sensor 1.
+    """
+    sensor1_mm = np.asarray(sensor1_position_m, dtype=float) * 1000.0
+    if sensor1_mm.shape != (3,) or not np.all(np.isfinite(sensor1_mm)):
+        raise ValueError("Sensor 1 position must contain three finite coordinates")
+
+    center_mm = sensor1_mm + np.array([-45.0, 45.0, 0.0]) - TOOL_OFFSET_MM
+    workspaces = (
+        ("Grid", 70.0, 70.0, 25.0),
+        ("Helical", 70.0, 70.0, 30.0),
+        ("Lissajous", 75.0, 70.0, 30.0),
+        ("Random", 75.0, 75.0, 30.0),
+    )
+    headers = [
+        "trajectory",
+        "sensor1_x_mm", "sensor1_y_mm", "sensor1_z_mm",
+        "center_xc_mm", "center_yc_mm", "center_zc_mm",
+        "x_min_mm", "x_max_mm",
+        "y_min_mm", "y_max_mm",
+        "z_min_mm", "z_max_mm",
+    ]
+
+    with open(filename, mode="w", newline="", encoding="utf-8") as output_file:
+        writer = csv.writer(output_file)
+        writer.writerow(headers)
+        for trajectory, half_x, half_y, height_z in workspaces:
+            minimum = (
+                center_mm[0] - half_x,
+                center_mm[1] - half_y,
+                center_mm[2] + WORKSPACE_Z_OFFSET_MM,
+            )
+            maximum = (
+                center_mm[0] + half_x,
+                center_mm[1] + half_y,
+                center_mm[2] + WORKSPACE_Z_OFFSET_MM + height_z,
+            )
+            values = [
+                *sensor1_mm,
+                *center_mm,
+                minimum[0], maximum[0],
+                minimum[1], maximum[1],
+                minimum[2], maximum[2],
+            ]
+            writer.writerow([trajectory, *(round(float(value), 3) for value in values)])
+
+    print("Saved trajectory workspace bounds: {}".format(os.path.abspath(filename)))
+    print(
+        "Workspace center (xc, yc, zc): ({:.3f}, {:.3f}, {:.3f}) mm".format(
+            *center_mm
+        )
+    )
+    for trajectory, half_x, half_y, height_z in workspaces:
+        print(
+            "{}: X=[{:.3f}, {:.3f}], Y=[{:.3f}, {:.3f}], "
+            "Z=[{:.3f}, {:.3f}] mm".format(
+                trajectory,
+                center_mm[0] - half_x, center_mm[0] + half_x,
+                center_mm[1] - half_y, center_mm[1] + half_y,
+                center_mm[2] + WORKSPACE_Z_OFFSET_MM, center_mm[2] + WORKSPACE_Z_OFFSET_MM + height_z,
+            )
+        )
 
 
 # ===== Main execution =====
@@ -230,11 +306,17 @@ print(f"Last column (original row-major IDs): {[i+1 for i in range(N_COLS-1, N_R
 visualize_sensor_array(reordered_coords, dx=VISUALIZE_DX, dy=VISUALIZE_DY, annotate=ANNOTATE, circle_size=CIRCLE_SIZE)
 
 # Save to CSV theo thứ tự cột
-csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Hall_sensor_positions_4x4_absolute_mm.csv")
+csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Hall_sensor_positions.csv")
 save_to_csv_by_column(coords, csv_path, N_ROWS, N_COLS)
+
+workspace_path = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "Trajectory_workspace_bounds_mm.csv",
+)
+save_trajectory_workspace_bounds(coords[0], workspace_path)
 
 trajectory_pose_path = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
-    "Trajectory_start_poses_from_sensor1_mm.csv",
+    "Trajectory_start_poses.csv",
 )
 save_trajectory_start_poses_from_sensor1(coords, trajectory_pose_path)
