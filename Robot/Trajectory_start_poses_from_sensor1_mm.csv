@@ -1,4 +1,0 @@
-trajectory,reference_sensor_id,sensor1_x_mm,sensor1_y_mm,sensor1_z_mm,effective_offset_x_mm,effective_offset_y_mm,effective_offset_z_mm,start_tooltip_x_mm,start_tooltip_y_mm,start_tooltip_z_mm
-Grid,1,-0.05,648.15,-34.94,28.0,-25.0,-78.5,27.95,623.15,-113.44
-Helical,1,-0.05,648.15,-34.94,-42.0,45.0,-78.5,-42.05,693.15,-113.44
-Lissajous,1,-0.05,648.15,-34.94,-42.0,45.0,-78.5,-42.05,693.15,-113.44

@@ -36,7 +36,10 @@ Phần robot trong `DataCollection_Summary.md` mô tả đúng nguyên tắc: PC
 
    Để dời Helical, sửa tuple `HELIX_START_MM = (x, y, z)` trong `robot_ABB_helical.py` (tọa độ tooltip, mm). Giới hạn tương đối và hình dạng giữ nguyên; điểm đầu là tuple này và toàn bộ quỹ đạo tịnh tiến theo nó. Script in biên tooltip tuyệt đối ra console. Start hiện tại cho vùng X dự kiến `-45..95 mm`.
 
-   Để dời Lissajous, chỉ sửa tuple `LISSAJOUS_START_MM = (x, y, z)` trong `robot_ABB_Lissajous Curve.py` (tọa độ tooltip, mm); `XC`, `YC`, `ZC` được lấy tự động từ tuple. Giới hạn tương đối và hình dạng quỹ đạo giữ nguyên, toàn bộ đường đi được tịnh tiến theo start mới; điểm đầu và cuối trùng nhau. Script kiểm tra start có ba tọa độ hữu hạn, kiểm tra các biên tương đối chứa offset 0 và in biên tooltip tuyệt đối ra console. Với start hiện tại, X chạy từ -60 đến 95 mm. Biên in ra không kiểm tra giới hạn khớp hoặc va chạm; xác nhận vùng làm việc trước khi chạy robot.
+   Để dời Lissajous, chỉ sửa tuple `LISSAJOUS_START_MM = (x, y, z)` trong `robot_ABB_Lissajous Curve.py` (tọa độ tooltip, mm); `XC`, `YC`, `ZC` được lấy tự động từ tuple. Giới hạn tương đối và hình dạng quỹ đạo giữ nguyên, toàn bộ đường đi được tịnh tiến theo start mới; điểm đầu và cuối trùng nhau. Script kiểm tra start có ba tọa độ hữu hạn, kiểm tra các biên tương đối chứa offset 0 và in biên tooltip tuyệt đối ra console. Với start hiện tại, X chạy từ -60 đến 95 mm. 
+   
+   Biên in ra không kiểm tra giới hạn khớp hoặc va chạm; xác nhận vùng làm việc trước khi chạy robot. Kiểm tra workspace của các quỹ đạo bằng cách jogging 3 trục X, Y, Z của robot đến các giới hạn thu dc trong file `Trajectory_workspace_bounds.csv`, xác định đã trùng với ROI. 
+
 2. **Xác nhận tool offset.** Các script hiện dùng offset trong hệ tool `o = [-3.0, 0.0, 98.5] mm`. Quỹ đạo định nghĩa vị trí tooltip/nam châm `p_tip`, còn robot nhận TCP. Python tính:
 
    ```text
