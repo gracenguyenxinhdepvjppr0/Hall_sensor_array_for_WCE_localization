@@ -51,7 +51,7 @@ def main():
                         help="cổng UART, ví dụ COM5 trên Windows hoặc /dev/ttyUSB0")
     parser.add_argument("-o", "--output", default="uart_data.csv",
                         help="tên file CSV đầu ra (mặc định: uart_data.csv)")
-    parser.add_argument("-b", "--baud", type=int, default=921600,
+    parser.add_argument("-b", "--baud", type=int, default=115200,
                         help="baud rate (mặc định: 921600, theo main.c)")
     parser.add_argument("-n", "--frames", type=int, default=0,
                         help="dừng sau N khung hợp lệ; mặc định là đọc đến khi nhấn Ctrl+C")

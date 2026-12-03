@@ -2,6 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import csv
 import os
+from datetime import datetime
 
 # Note
 # z tính từ cạnh dưới mô hình 3D không phải từ capsule, x,y 
@@ -85,7 +86,10 @@ def reorder_coordinates_by_column(coords, n_rows=4, n_cols=4):
             reordered.append(coords[index])
     return np.array(reordered)
 
-def visualize_sensor_array(coords, dx=0.030, dy=0.030, annotate=True, circle_size=200, save_image=True):
+def visualize_sensor_array(
+    coords, dx=0.030, dy=0.030, annotate=True, circle_size=200,
+    save_image=True, output_path=None,
+):
     """
     Vẽ sensor array với trục X ngang và trục Y dọc.
     Nếu save_image=True, lưu ảnh vào cùng thư mục với file này.
@@ -134,7 +138,8 @@ def visualize_sensor_array(coords, dx=0.030, dy=0.030, annotate=True, circle_siz
     # Lưu ảnh vào cùng thư mục với file này
     if save_image:
         current_dir = os.path.dirname(os.path.abspath(__file__))
-        output_path = os.path.join(current_dir, "sensor_array_visualization.png")
+        if output_path is None:
+            output_path = os.path.join(current_dir, "sensor_array_visualization.png")
         plt.savefig(output_path, dpi=150, bbox_inches='tight')
         print(f"Image saved: {output_path}")
     
@@ -303,20 +308,31 @@ print(f"Second column (original row-major IDs): {[i+1 for i in range(1, N_ROWS *
 print(f"Last column (original row-major IDs): {[i+1 for i in range(N_COLS-1, N_ROWS * N_COLS, N_COLS)]}")
 
 # Visualize với số thứ tự từ trên xuống, rồi trái sang phải
-visualize_sensor_array(reordered_coords, dx=VISUALIZE_DX, dy=VISUALIZE_DY, annotate=ANNOTATE, circle_size=CIRCLE_SIZE)
+output_dir = os.path.dirname(os.path.abspath(__file__))
+run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+visualize_sensor_array(
+    reordered_coords,
+    dx=VISUALIZE_DX,
+    dy=VISUALIZE_DY,
+    annotate=ANNOTATE,
+    circle_size=CIRCLE_SIZE,
+    output_path=os.path.join(
+        output_dir, f"sensor_array_visualization_{run_timestamp}.png"
+    ),
+)
 
 # Save to CSV theo thứ tự cột
-csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Hall_sensor_positions.csv")
+csv_path = os.path.join(
+    output_dir, f"Hall_sensor_positions_{run_timestamp}.csv"
+)
 save_to_csv_by_column(coords, csv_path, N_ROWS, N_COLS)
 
 workspace_path = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    "Trajectory_workspace_bounds_mm.csv",
+    output_dir, f"Trajectory_workspace_bounds_mm_{run_timestamp}.csv"
 )
 save_trajectory_workspace_bounds(coords[0], workspace_path)
 
 trajectory_pose_path = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    "Trajectory_start_poses.csv",
+    output_dir, f"Trajectory_start_poses_{run_timestamp}.csv"
 )
 save_trajectory_start_poses_from_sensor1(coords, trajectory_pose_path)

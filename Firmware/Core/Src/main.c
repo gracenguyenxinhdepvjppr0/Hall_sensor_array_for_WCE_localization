@@ -23,12 +23,6 @@ typedef struct { err_t err; uint32_t tx, rx; } fail_info_t;
 #define TX_BUF_SIZE  512                /* dòng dài nhất ~403 byte */
 #define UART_RX_LINE_SIZE 64
 #define CAPTURE_FRAME_COUNT 5
-/* ---- hiệu chuẩn (calib) ---- */
-#define CAL_AT_BOOT          1          /* 1 = tự calib sau khi khởi tạo (phải KHÔNG có nam châm gần mảng) */
-#define N_CAL                32         /* số lần quét lấy trung bình (~4.4 ms/lần -> ~140 ms) */
-#define CAL_MAX_SPREAD_CODES 400        /* max-min cho phép trong lúc calib (mã ADC; 400 ~ 1.2 mT ở dải 100 mT). Quá ngưỡng = có
-                                         * từ trường đang đổi -> bỏ calib của cảm biến đó. Xem cal_spread[] để chỉnh. */
-#define CAL_STALE_C          5.0f       /* lệch nhiệt độ so với lúc calib > ngưỡng này -> báo nên calib lại */
 
 #define MAG_FILTER_ALPHA    0.025f
 /* USER CODE END PD */
@@ -61,7 +55,6 @@ static bool       cs_active[2];     /* true = đang giữ CS của want_addr ở
 static int16_t    raw_code[N_SENSOR][3];
 float Bx[4][4], By[4][4], Bz[4][4];     /* từ trường (mT); cảm biến i -> [i/4][i%4], i = bus*8 + addr */
 static uint16_t err_mask;               /* bit i = cảm biến i đọc lỗi ở lần quét gần nhất */
-static uint32_t frame_no;
 
 static fail_info_t init_info[N_SENSOR], scan_info[N_SENSOR];
 static fail_info_t *cur_info = init_info;
@@ -82,16 +75,6 @@ static volatile uint8_t uart7_rx_overflow;
 static uint16_t temp_code[N_SENSOR];
 float Temp[4][4];                       /* nhiệt độ cảm biến (°C), cùng bố cục với Bx */
 
-///* Calib: B_hiệu_chuẩn = B_đo - offset_calib - TC * (T - T_lúc_calib).
-// * Datasheet (A1): offset tới ±350 uT, trôi theo nhiệt độ tối đa ±5 uT/°C (X,Y) và ±1.5 uT/°C (Z), khác nhau từng chip.
-// * TC từng trục để 0 cho tới khi bạn đo được (calib ở 2 nhiệt độ khác nhau: TC = (offset2 - offset1) / (T2 - T1)). */
-//static float    cal_off[N_SENSOR][3];   /* offset (mT) */
-//static float    cal_T0[N_SENSOR];       /* nhiệt độ (°C) lúc calib */
-//static uint16_t cal_mask;               /* bit i = cảm biến i đang được trừ offset */
-//static uint16_t cal_fail;               /* bit i = lần calib gần nhất của cảm biến i thất bại */
-//static uint16_t stale_mask;             /* bit i = nên calib lại: lệch nhiệt độ > CAL_STALE_C hoặc calib gần nhất thất bại */
-//static uint16_t cal_spread[N_SENSOR];   /* max-min lớn nhất trong 3 trục ở lần calib gần nhất (mã ADC) */
-//static const float OFFSET_TC_MT_PER_C[3] = { 0.0f, 0.0f, 0.0f };
 // Offset 3 trục (uT)
 static const float Bx_off_uT [4][4] = {
 		{-292.3099878f, -209.7119768f, -229.148102f, -324.7933995f},

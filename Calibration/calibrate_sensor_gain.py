@@ -37,8 +37,8 @@ BR_T = 1.4
 MAGNET_VOLUME_M3 = 1.57e-6
 NOMINAL_MOMENT_A_M2 = BR_T * MAGNET_VOLUME_M3 / MU0
 
-ARRAY_ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = ARRAY_ROOT / "Git" / "Data"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = REPO_ROOT / "Data"
 DEFAULT_MEASUREMENTS = [
     DATA_DIR / "Magnetic" / "Helix_data_291126.csv",
     DATA_DIR / "Magnetic" / "Lissajous_data.csv",
@@ -52,6 +52,14 @@ DEFAULT_SENSOR_POSITIONS = (
 )
 
 
+def resolve_data_file(path: Path, data_subdirectory: str) -> Path:
+    """Resolve a bare file name inside its standard Data subdirectory."""
+    path = Path(path)
+    if path.is_absolute() or path.parent != Path("."):
+        return path
+    return DATA_DIR / data_subdirectory / path
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
@@ -60,15 +68,16 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--measurements", nargs="+", type=Path, default=DEFAULT_MEASUREMENTS,
-        help="One or more 16-sensor magnetic CSV files.",
+        help="Magnetic CSV file names (looked up in Data/Magnetic) or paths.",
     )
     parser.add_argument(
         "--poses", nargs="+", type=Path, default=DEFAULT_POSES,
-        help="Pose CSV files paired by sample_id, in the same order as --measurements.",
+        help=("Pose CSV file names (looked up in Data/Coordinates) or paths, "
+              "paired in the same order as --measurements."),
     )
     parser.add_argument(
         "--sensor-positions", type=Path, default=DEFAULT_SENSOR_POSITIONS,
-        help="4x4 sensor coordinates CSV in mm (default: Git/Data/Sensors).",
+        help="Sensor coordinates CSV file name (looked up in Data/Sensors) or path.",
     )
     parser.add_argument(
         "--output-dir", type=Path,
@@ -123,7 +132,7 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
 
     if len(args.measurements) != len(args.poses):
-        parser.error("--measurements and --poses must contain the same number of paths.")
+        parser.error("--measurements and --poses must contain the same number of files.")
     positive_values = [
         *args.position_bound_mm, *args.position_prior_mm,
         *args.gain_bounds, args.gain_prior_sigma,
@@ -497,6 +506,12 @@ def save_results(output_dir, sensor_params, moment, args, measured,
 
 def main(argv=None):
     args = parse_args(argv)
+    args.sensor_positions = resolve_data_file(args.sensor_positions, "Sensors")
+    args.measurements = [
+        resolve_data_file(path, "Magnetic") for path in args.measurements
+    ]
+    args.poses = [resolve_data_file(path, "Coordinates") for path in args.poses]
+
     if not args.sensor_positions.exists():
         raise FileNotFoundError(f"Sensor position CSV not found: {args.sensor_positions}")
 
