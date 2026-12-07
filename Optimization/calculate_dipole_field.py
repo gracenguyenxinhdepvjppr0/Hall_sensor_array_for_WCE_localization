@@ -1,8 +1,10 @@
 """Tính từ trường lưỡng cực tại mảng Hall 4x4 cho từng pose nam châm.
 
 CSV quỹ đạo: x/y/z theo mét, mx/my/mz là hướng moment trong hệ robot/base.
+Vị trí x/y/z trong CSV được đo tại đầu nam châm (cực nam); mx/my/mz hướng từ
+cực nam sang cực bắc. Tâm lưỡng cực nằm cách đầu nam 10 mm theo hướng đó.
 CSV sensor: x_mm/y_mm/z_mm theo milimét, trong cùng hệ tọa độ.
-Moment từ (A*m^2) không có trong hai CSV nên phải truyền vào hoặc nhập khi chạy.
+Moment mặc định: 1.622296606 A*m^2; có thể thay bằng --moment-am2.
 Kết quả: sample_id và 48 thành phần Bx/By/Bz theo sensor, đơn vị mT.
 """
 from __future__ import annotations
@@ -19,20 +21,18 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
 MU0_OVER_4PI = 1.0e-7  # T*m/A
-BR_T = 1.4
-MAGNET_VOLUME_M3 = 1.57e-6
-MU0 = 4.0 * math.pi * 1.0e-7
-DEFAULT_MOMENT_AM2 = 0.874556412 # BR_T * MAGNET_VOLUME_M3 / MU0
+DEFAULT_MOMENT_AM2 = 1.622296606
+MAGNET_LENGTH_M = 0.020  # 20 mm; CSV position references the south tip.
 NUM_SENSORS = 16
 AXES = (("Bx", 0), ("By", 1), ("Bz", 2))
 
 COORDINATES_CSV = Path(
-    r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Data\Coordinates\Random_points_coordinates_031226.csv"
+    r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Data\Coordinates\Random_points_coordinates_061226_2.csv"
 )
 SENSOR_POSITIONS_CSV = Path(
-    r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Data\Sensors\Hall_sensor_positions_031226.csv"
+    r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Data\Sensors\Hall_sensor_TCP_positions_20261207_214349.csv"
 )
-DEFAULT_OUTPUT_CSV = Path(__file__).resolve().parent / "Random_B_model_031226.csv"
+DEFAULT_OUTPUT_CSV = Path(__file__).resolve().parent / "Random_B_model_061226_2.csv"
 
 
 def read_csv_rows(path: Path) -> List[Dict[str, str]]:
@@ -91,13 +91,13 @@ def dipole_field_tesla(
 
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Tính B theo mô hình lưỡng cực tại 16 sensor cho từng pose Helix."
+        description="Tính B theo mô hình lưỡng cực tại 16 sensor cho từng pose."
     )
     parser.add_argument(
         "--moment-am2",
         type=float,
         default=DEFAULT_MOMENT_AM2,
-        help="Độ lớn moment A*m^2 (mặc định Br*V/mu0 = 1.7491128).",
+        help="Độ lớn moment A*m^2 (mặc định: 1.622296606).",
     )
     parser.add_argument(
         "--polarity",
@@ -154,7 +154,7 @@ def main() -> None:
         writer.writeheader()
 
         for row_number, pose in enumerate(poses, start=2):
-            magnet_position_m = tuple(
+            recorded_position_m = tuple(
                 finite_float(pose, axis, row_number) for axis in ("x", "y", "z")
             )
             direction = tuple(
@@ -163,9 +163,14 @@ def main() -> None:
             direction_norm = math.sqrt(sum(component * component for component in direction))
             if direction_norm <= 1.0e-12:
                 raise ValueError("Vector mx,my,mz bằng 0 tại dòng {}.".format(row_number))
+            unit_direction = tuple(component / direction_norm for component in direction)
+            magnet_position_m = tuple(
+                recorded_position_m[i] + 0.5 * MAGNET_LENGTH_M * unit_direction[i]
+                for i in range(3)
+            )
             moment = tuple(
-                args.polarity * moment_magnitude * component / direction_norm
-                for component in direction
+                args.polarity * moment_magnitude * component
+                for component in unit_direction
             )
 
             output_row = {

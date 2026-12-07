@@ -18,7 +18,7 @@ Firmware này **không phát dữ liệu liên tục khi rảnh**. Chỉ thấy 
 
 1. Bật controller, kiểm tra không có lỗi đang chặn chuyển động và bật robot theo quy trình an toàn tại cell.
 2. Mở chương trình/server phía robot để nhận pose qua TCP. Các script đang dùng `192.168.125.1:2500`; máy tính phải nối đúng mạng robot.
-3. Xác nhận server robot trả về một chuỗi dạng `[ ... ]` **sau khi robot đã tới pose**. Script hiện nhận bất kỳ nội dung nào nằm trong ngoặc vuông là tín hiệu đã tới điểm. Ở bước warm-up đầu, script chưa dừng khi thiếu phản hồi; hãy xác nhận robot đã tới vị trí khởi động trước khi để lượt thu tiếp tục.
+3. Xác nhận server robot trả về một chuỗi dạng `[ ... ]` **sau khi robot đã tới pose**. Script hiện nhận bất kỳ nội dung nào nằm trong ngoặc vuông là tín hiệu đã tới điểm. Grid và Random dừng lượt thu nếu thiếu xác nhận ở warm-up. Với Helical và Lissajous, hãy xác nhận robot đã tới vị trí khởi động trước khi để lượt thu tiếp tục.
 4. Kiểm tra vùng làm việc, gá cảm biến, tool offset và điểm bắt đầu. Lần chạy đầu nên giảm tốc độ robot, đứng ngoài vùng chuyển động và sẵn sàng dừng bằng bộ FlexPendant.
 
 ### Sử dụng Robot Arm và kiểm tra pose
@@ -29,7 +29,7 @@ Phần robot trong `DataCollection_Summary.md` mô tả đúng nguyên tắc: PC
 
    | Quỹ đạo | Pose đầu tooltip (mm) | Giới hạn tương đối từ pose đầu (mm) |
    |---|---|---|
-   | Grid | `(x + 25, y - 25, z + 20)` | `dX: 0..140`, `dY: 0..140`, `dZ: 0..25` |
+   | Grid | `(-29.6, 706.68, -7.89)` | `dX: -140..0`, `dY: 0..140`, `dZ: 0..25` |
    | Helical | `(x - 45, y + 45, z + 20)` | `dX: -140..0`, `dY: -70..70`, `dZ: 0..30` |
    | Lissajous | `(x - 45, y + 45, z + 20)` | `dX: 0..155`, `dY: -125..15`, `dZ: 0..30` |
    | Random | Chọn ngẫu nhiên đầu mỗi lượt | Tính từ workspace hiện có và in trên console |
@@ -40,13 +40,19 @@ Phần robot trong `DataCollection_Summary.md` mô tả đúng nguyên tắc: PC
    
    Biên in ra không kiểm tra giới hạn khớp hoặc va chạm; xác nhận vùng làm việc trước khi chạy robot. Kiểm tra workspace của các quỹ đạo bằng cách jogging 3 trục X, Y, Z của robot đến các giới hạn thu dc trong file `Trajectory_workspace_bounds.csv` (đã trừ tool offset), xác định đã trùng với ROI. 
 
-2. **Xác nhận tool offset.** Các script hiện dùng offset trong hệ tool `o = [-3.0, 0.0, 98.5] mm`. Quỹ đạo định nghĩa vị trí tooltip/nam châm `p_tip`, còn robot nhận TCP. Python tính:
+2. **Xác nhận tool offset.** Grid dùng offset trong hệ tool `o = [-27.0, 0.0, 93.5] mm`. Các quỹ đạo khác dùng `[-3.0, 0.0, 98.5] mm`. Quỹ đạo định nghĩa vị trí tooltip/nam châm `p_tip`, còn robot nhận TCP. Python tính:
 
    ```text
    p_TCP = p_tip - R(q) o
    ```
 
    Vì vậy sai tool offset, chiều lắp tool hoặc frame của ABB có thể làm đầu tool lệch khỏi vị trí dự kiến. Đối chiếu offset với tool thực tế và cấu hình TCP/WorkObject ở controller trước khi chạy.
+
+   Khi Grid báo `Position Outside Reach`, xem dòng `ABB target` và số sample cuối trong PowerShell. Từ thư mục gốc của repo, lệnh dưới đây in tọa độ đầu nam châm và gói lệnh ABB mà không kết nối robot hoặc UART. Dùng `0` cho warm-up hoặc thay bằng số sample ghi trong log.
+
+   ```powershell
+   python .\Robot\robot_ABB_grid.py --inspect-sample 0
+   ```
 3. **Xác nhận định dạng orientation.** Python gửi TCP qua TCP/IP theo dạng:
 
    ```text
@@ -160,7 +166,7 @@ T_sample ≈ T_robot_di_chuyển + T_settle + T_UART_capture + T_ghi_file
 
 Các tổng này **chưa gồm thời gian robot di chuyển giữa các pose**. Cộng thêm một lần di chuyển tới vị trí khởi động và 2 giây warm-up. Với Grid, mỗi vị trí không gian có 8 pose orientation; vì vậy riêng settling tại một vị trí là `2.0 + 7 × 2.4 = 18.8 giây`, chưa tính chuyển động và capture.
 
-Để biết thời gian thực của hệ thống, đo từ lúc in `Sample n/...` đến lúc bắt đầu sample tiếp theo trong PowerShell ở một số điểm đại diện (điểm gần, xa và đổi orientation). Trung bình đó mới phản ánh tốc độ robot, ACK và thời gian truyền thực tế. Nếu gặp `Robot timeout`, script chờ đến giới hạn 20 giây, bỏ sample đó rồi tiếp tục nên tổng thời gian có thể tăng mà số dòng dữ liệu không tăng.
+Để biết thời gian thực của hệ thống, đo từ lúc in `Sample n/...` đến lúc bắt đầu sample tiếp theo trong PowerShell ở một số điểm đại diện (điểm gần, xa và đổi orientation). Trung bình đó mới phản ánh tốc độ robot, ACK và thời gian truyền thực tế.
 
 Theo dõi cửa sổ PowerShell. Các dấu hiệu bình thường gồm `Connected`, `UART connected: COM5 @ 921600`, thông tin `Sample n/...` và cuối lượt là `Scan finished` rồi `Disconnected`. Parser UART hiện không in toàn bộ dòng raw khi chạy; nó chỉ báo lỗi nếu handshake/frame sai. Muốn xem raw log, dùng terminal UART ở bước 2 trước khi chạy, rồi đóng terminal.
 
@@ -172,7 +178,7 @@ Sau mỗi pose được lưu thành công, bốn script in một dòng đo thờ
 
 `robot_wait` gồm thời gian gửi lệnh và chờ robot báo tới; `settle` là thời gian chờ ổn định; `uart` gồm gửi lệnh CAPTURE, nhận đủ 5 lần quét và tính trung bình; `csv` gồm ghi và flush hai file. `total` đo từ trước lúc gửi pose tới sau khi flush CSV. Log thời gian hiện chỉ in trên console, không thêm cột vào CSV. Với timeout hoặc lỗi UART, sẽ in `status=ROBOT_TIMEOUT` hoặc `status=UART_ERROR` để biết pose đó chưa được lưu thành công.
 
-Nếu thấy `Robot timeout`, Grid, Helical và Lissajous hiện bỏ qua sample; Random đã được chỉnh để dừng hẳn nếu timeout ở warm-up hoặc sample. Dừng và kiểm tra robot/server nếu robot chưa thật sự tới điểm; không nên tiếp tục thu khi vị trí không chắc chắn. Nếu thấy `[UART ERROR]`, script dừng lượt thu để tránh ghép nhầm tọa độ với dữ liệu cảm biến.
+Grid và Random dừng lượt thu nếu hết thời gian chờ xác nhận ở warm-up hoặc sample. Helical và Lissajous có thể tiếp tục sau `Robot timeout`. Nếu robot chưa tới pose, dừng lượt thu và kiểm tra Event Log trên FlexPendant cùng trạng thái server RAPID. Nếu thấy `[UART ERROR]`, script dừng lượt thu để tránh ghép nhầm tọa độ với dữ liệu cảm biến.
 
 ## 4. Kết thúc và kiểm tra dữ liệu
 

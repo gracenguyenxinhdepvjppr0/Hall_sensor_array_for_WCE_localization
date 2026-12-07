@@ -1,3 +1,4 @@
+import argparse
 import socket
 import time
 import re
@@ -34,18 +35,16 @@ SENSOR_FILE = r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\optimiza
 # ==============================================================================
 # TOOL OFFSET
 # ==============================================================================
-TOOL_OFFSET_X = -3.0
+TOOL_OFFSET_X = -27.0
 TOOL_OFFSET_Y = 0.0
-TOOL_OFFSET_Z = 98.5
+TOOL_OFFSET_Z = 93.5
 
 # ==============================================================================
-# START TOOL POSITION (vị trí bắt đầu quỹ đạo theo tọa độ của đầu tool tại sensor[0][0])
-# chú ý cao hơn mảng sensor một khoảng nhất định để tránh va chạm
+# START MAGNET TIP POSITION (mm, in the workobject used by RAPID)
 # ============================================================================== 
-# check lại hết các thông số vị trí
-XC = -50 #sensor [0][0]
-YC = 690
-ZC = -63.5 #cách 2 cm
+XC = -29.6
+YC = 706.68
+ZC = -7.89
 
 # ==============================================================================
 # GRID CONFIG
@@ -56,7 +55,7 @@ GRID_Z = 6
 
 # Offset spans from the first tooltip pose (mm). X is subtracted so increasing
 # grid indices move toward decreasing world X. With the current 8x8x6 grid,
-# spacing is about 21.43 mm in X/Y and 5 mm in Z.
+# spacing is 20 mm in X/Y and 5 mm in Z.
 DX_MIN, DX_MAX = 0.0, 140.0
 DY_MIN, DY_MAX = 0.0, 140.0
 DZ_MIN, DZ_MAX = 0.0, 25.0
@@ -310,41 +309,82 @@ def clear_socket_buffer(client):
     client.setblocking(True)
 
 
-def send_pose(client,x,y,z,quat):
-    qw,qx,qy,qz=quat
-    msg=f"[{x:.3f},{y:.3f},{z:.3f}];[{qw:.5f},{qx:.5f},{qy:.5f},{qz:.5f}]"
-    client.sendall(msg.encode())
+def format_pose(x, y, z, quat):
+    qw, qx, qy, qz = quat
+    return f"[{x:.3f},{y:.3f},{z:.3f}];[{qw:.5f},{qx:.5f},{qy:.5f},{qz:.5f}]"
 
 
-def wait_robot(client,timeout=20):
+def send_pose(client, x, y, z, quat):
+    message = format_pose(x, y, z, quat)
+    print(f"ABB target: {message}", flush=True)
+    client.sendall(message.encode())
 
-    client.settimeout(timeout)
 
-    buffer=""
-    pattern=re.compile(r"\[.*?\]")
+def wait_robot(client, timeout=20):
+    deadline = time.monotonic() + timeout
+    pattern = re.compile(r"\[.*?\]")
+    buffer = ""
 
-    start=time.time()
-
-    while time.time()-start<timeout:
-
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        client.settimeout(remaining)
         try:
+            chunk = client.recv(1024)
+        except socket.timeout:
+            return False
+        if not chunk:
+            raise ConnectionError("ABB closed the connection before confirming the pose")
+        buffer += chunk.decode(errors="ignore")
+        if pattern.search(buffer):
+            return True
 
-            buffer+=client.recv(1024).decode(errors="ignore")
 
-            if pattern.search(buffer):
-                return True
+def inspect_sample(sample_id):
+    """Print the exact socket payload for a sample or the warm-up pose."""
+    path = generate_3d_grid()
+    orientations = generate_orientations(REFERENCE_QUAT_ABB)
+    total_samples = len(path) * len(orientations)
+    if not 0 <= sample_id <= total_samples:
+        raise ValueError(f"sample ID must be between 0 (warm-up) and {total_samples}")
 
-        except:
-            pass
-
-    return False
+    if sample_id == 0:
+        point, quat = path[0], REFERENCE_QUAT_ABB
+        print("Warm-up")
+    else:
+        point_index, orientation_index = divmod(sample_id - 1, len(orientations))
+        point, quat = path[point_index], orientations[orientation_index]
+        print(
+            f"Sample {sample_id}/{total_samples}, grid point {point_index + 1}/{len(path)}, "
+            f"orientation {orientation_index + 1}/{len(orientations)}"
+        )
+    tcp = compute_tcp_from_tooltip(
+        *point, quat, TOOL_OFFSET_X, TOOL_OFFSET_Y, TOOL_OFFSET_Z
+    )
+    print(f"Tooltip (mm): ({point[0]:.3f}, {point[1]:.3f}, {point[2]:.3f})")
+    print(f"ABB target: {format_pose(*tcp, quat)}")
 
 # ==============================================================================
 # MAIN
 # ==============================================================================
 if __name__=="__main__":
 
-    if "--visualize-trajectories" in sys.argv[1:]:
+    parser = argparse.ArgumentParser(description="Collect or inspect the ABB grid trajectory.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--visualize-trajectories", action="store_true")
+    mode.add_argument(
+        "--inspect-sample", type=int, metavar="ID",
+        help="print a pose offline (0 for warm-up, 1 or greater for a sample)",
+    )
+    args = parser.parse_args()
+    if args.inspect_sample is not None:
+        try:
+            inspect_sample(args.inspect_sample)
+        except ValueError as exc:
+            parser.error(str(exc))
+        raise SystemExit(0)
+    if args.visualize_trajectories:
         visualize_all_trajectories()
         raise SystemExit(0)
 
@@ -404,12 +444,12 @@ if __name__=="__main__":
             TOOL_OFFSET_X,TOOL_OFFSET_Y,TOOL_OFFSET_Z
         )
 
+        print("Sending warm-up pose")
         send_pose(client,tcp[0],tcp[1],tcp[2],REFERENCE_QUAT_ABB)
-
-        if wait_robot(client):
-
-            print("Warmup reached")
-            time.sleep(WARMUP_DELAY)
+        if not wait_robot(client):
+            raise RuntimeError("ABB did not confirm the warm-up pose; check the FlexPendant Event Log")
+        print("Warmup reached")
+        time.sleep(WARMUP_DELAY)
 
         # scanning loop
 
@@ -456,13 +496,13 @@ if __name__=="__main__":
                 robot_reached = wait_robot(client)
                 robot_wait_s = time.perf_counter() - pose_start
                 if not robot_reached:
-
-                    print("Robot timeout")
                     print(
                         f"[TIMING] sample_id={sample_id} robot_wait={robot_wait_s:.3f}s "
                         f"total={robot_wait_s:.3f}s status=ROBOT_TIMEOUT"
                     )
-                    continue
+                    raise RuntimeError(
+                        f"ABB did not confirm sample {sample_id}; check the FlexPendant Event Log"
+                    )
 
                 settle_start = time.perf_counter()
                 if i==0:
@@ -519,9 +559,8 @@ if __name__=="__main__":
 
         print("\nScan finished")
 
-    except Exception as e:
-
-        print("Error:",e)
+    except Exception as exc:
+        raise SystemExit(f"Error: {exc}") from exc
 
     finally:
 

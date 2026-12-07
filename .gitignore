@@ -53,3 +53,6 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Git metadata directories (the repository root .git is ignored automatically)
+.git/
