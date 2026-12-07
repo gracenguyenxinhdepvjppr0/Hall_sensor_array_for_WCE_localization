@@ -67,7 +67,7 @@ GenerateClassCluster=0
 DocumentUniqueId=VZJTHNFM
 
 [Document2]
-DocumentPath=PCB1.PcbDoc
+DocumentPath=TMAG5170_MODULE.PcbDoc
 AnnotationEnabled=1
 AnnotateStartValue=1
 AnnotationIndexControlEnabled=0
@@ -81,7 +81,7 @@ ClassGenCCAutoRoomEnabled=0
 ClassGenNCAutoScope=None
 DItemRevisionGUID=
 GenerateClassCluster=0
-DocumentUniqueId=CIVSJREH
+DocumentUniqueId=YMUDDSFU
 
 [Configuration1]
 Name=Sources

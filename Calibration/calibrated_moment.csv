@@ -1,0 +1,2 @@
+moment_magnitude_A_m2,moment_status,nominal_moment_from_BrV_over_mu0_A_m2,Br_T,magnet_volume_m3,gain_prior_center,offset_prior_center_mT,field_RMSE_uT,n_samples,n_sensors_used,excluded_sensor_numbers
+1.622296606,optimized,1.75,1.4,1.570796327e-06,1,0,35.27192088,186,16,

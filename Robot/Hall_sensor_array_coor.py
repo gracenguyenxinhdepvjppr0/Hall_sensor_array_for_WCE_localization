@@ -14,9 +14,9 @@ from datetime import datetime
 # ==============================================================================
 # Absolute robot-frame coordinate of Sensor 1 (top-left), in meters. 
 # Lấy tọa độ thật nhập vào đây 
-SENSOR1_X_ABS = -0.00005  # m = -0.05 mm
-SENSOR1_Y_ABS =  0.64815  # m = 648.15 mm
-SENSOR1_Z_ABS = -0.03494  # m = -34.94 mm
+SENSOR1_X_ABS = -0.08150  # m = -0.05 mm
+SENSOR1_Y_ABS =  0.74281  # m = 648.15 mm
+SENSOR1_Z_ABS = -0.75563  # m = -34.94 mm
 
 # Same physical origin in the requested frame (+X left, +Y down):
 # 30 mm left and 120 mm below Sensor 1.
@@ -26,9 +26,9 @@ SENSOR1_OFFSET_X = -ORIGIN_OFFSET_X  # Sensor 1 relative to new origin
 SENSOR1_OFFSET_Y = -ORIGIN_OFFSET_Y
 
 # Tool tip offset relative to the new origin, in meters.
-TOOL_OFFSET_X = -0.003
+TOOL_OFFSET_X = -0.027
 TOOL_OFFSET_Y = 0.0
-TOOL_OFFSET_Z = 0.0985
+TOOL_OFFSET_Z = 0.0935
 
 # Absolute robot-frame coordinate of the new origin, in meters.
 ORIGIN_X = SENSOR1_X_ABS + ORIGIN_OFFSET_X 
@@ -73,6 +73,22 @@ def generate_sensor_coordinates(
             z = z0
             coords.append([x, y, z])
     return np.array(coords)
+
+
+def subtract_tool_offset(coords):
+    """Subtract TOOL_OFFSET_X/Y/Z componentwise before exporting coordinates.
+
+    Coordinates and TOOL_OFFSET_* are in metres and use the same axes.
+    """
+    positions = np.asarray(coords, dtype=float)
+    if positions.ndim != 2 or positions.shape[1] != 3:
+        raise ValueError("coords must have shape (N, 3)")
+    if not np.all(np.isfinite(positions)):
+        raise ValueError("coords must contain only finite values")
+
+    tool_offset_m = np.array([TOOL_OFFSET_X, TOOL_OFFSET_Y, TOOL_OFFSET_Z])
+    return positions - tool_offset_m
+
 
 def reorder_coordinates_by_column(coords, n_rows=4, n_cols=4):
     """
@@ -146,13 +162,15 @@ def visualize_sensor_array(
     plt.show()
 
 
-def save_to_csv_by_column(coords, filename="sensor_positions.csv", n_rows=4, n_cols=4):
+def save_to_csv_by_column(coords, filename="sensor_positions.csv", n_rows=4,
+                          n_cols=4):
     """
     Ghi ra file CSV theo thứ tự: cột đầu tiên từ hàng đầu đến hàng cuối,
-    sau đó đến cột tiếp theo, lặp lại đến cột cuối cùng.
+    sau đó đến cột tiếp theo, lặp lại đến cột cuối cùng, sau khi trừ tool offset.
     """
     # Sắp xếp lại tọa độ theo thứ tự cột
     reordered_coords = reorder_coordinates_by_column(coords, n_rows, n_cols)
+    reordered_coords = subtract_tool_offset(reordered_coords)
     
     with open(filename, mode="w", newline="") as f:
         writer = csv.writer(f)
@@ -160,7 +178,7 @@ def save_to_csv_by_column(coords, filename="sensor_positions.csv", n_rows=4, n_c
         for row in reordered_coords:
             writer.writerow([round(value * 1000.0, 3) for value in row])
     print(f"Saved: {os.path.abspath(filename)}")
-    print("Coordinate frame: absolute robot frame; units: mm")
+    print("Primary coordinates: array coordinates minus tool offset; units: mm")
     
     # In thông tin về thứ tự
     print(f"Total sensors: {len(reordered_coords)}")
@@ -309,6 +327,8 @@ print(f"Last column (original row-major IDs): {[i+1 for i in range(N_COLS-1, N_R
 
 # Visualize với số thứ tự từ trên xuống, rồi trái sang phải
 output_dir = os.path.dirname(os.path.abspath(__file__))
+sensor_output_dir = os.path.join(os.path.dirname(output_dir), "Data", "Sensors")
+os.makedirs(sensor_output_dir, exist_ok=True)
 run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 visualize_sensor_array(
     reordered_coords,
@@ -321,11 +341,13 @@ visualize_sensor_array(
     ),
 )
 
-# Save to CSV theo thứ tự cột
+# Save only the primary, tool-offset-subtracted sensor coordinates.
 csv_path = os.path.join(
-    output_dir, f"Hall_sensor_positions_{run_timestamp}.csv"
+    sensor_output_dir, f"Hall_sensor_positions_{run_timestamp}.csv"
 )
-save_to_csv_by_column(coords, csv_path, N_ROWS, N_COLS)
+save_to_csv_by_column(
+    coords, csv_path, N_ROWS, N_COLS
+)
 
 workspace_path = os.path.join(
     output_dir, f"Trajectory_workspace_bounds_mm_{run_timestamp}.csv"

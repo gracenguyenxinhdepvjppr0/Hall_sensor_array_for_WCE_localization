@@ -3,7 +3,7 @@
 CSV quỹ đạo: x/y/z theo mét, mx/my/mz là hướng moment trong hệ robot/base.
 CSV sensor: x_mm/y_mm/z_mm theo milimét, trong cùng hệ tọa độ.
 Moment từ (A*m^2) không có trong hai CSV nên phải truyền vào hoặc nhập khi chạy.
-Kết quả: một dòng cho mỗi pose; 48 thành phần Bx/By/Bz theo sensor, đơn vị mT.
+Kết quả: sample_id và 48 thành phần Bx/By/Bz theo sensor, đơn vị mT.
 """
 from __future__ import annotations
 
@@ -27,14 +27,12 @@ NUM_SENSORS = 16
 AXES = (("Bx", 0), ("By", 1), ("Bz", 2))
 
 COORDINATES_CSV = Path(
-    r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Robot"
-    r"\DATA\Helix_points_coordinates_291126.csv"
+    r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Data\Coordinates\Random_points_coordinates_031226.csv"
 )
 SENSOR_POSITIONS_CSV = Path(
-    r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Robot"
-    r"\Hall_sensor_positions_4x4_absolute_mm.csv"
+    r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Data\Sensors\Hall_sensor_positions_031226.csv"
 )
-DEFAULT_OUTPUT_CSV = Path(__file__).resolve().parent / "Helix_B_model_291126.csv"
+DEFAULT_OUTPUT_CSV = Path(__file__).resolve().parent / "Random_B_model_031226.csv"
 
 
 def read_csv_rows(path: Path) -> List[Dict[str, str]]:
@@ -143,10 +141,7 @@ def main() -> None:
         tuple(finite_float(row, axis, index + 2) / 1000.0 for axis in ("x_mm", "y_mm", "z_mm"))
         for index, row in enumerate(sensor_rows)
     ]
-    angle_columns = [column for column in ("pitch", "yaw") if column in poses[0]]
-    output_columns = ["sample_id", "x_m", "y_m", "z_m"]
-    output_columns.extend("{}_deg".format(column) for column in angle_columns)
-    output_columns.extend(("mx", "my", "mz"))
+    output_columns = ["sample_id"]
     output_columns.extend(
         "{}_sensor_{:02d}_mT".format(axis, sensor_id)
         for axis, _ in AXES
@@ -175,15 +170,7 @@ def main() -> None:
 
             output_row = {
                 "sample_id": pose["sample_id"],
-                "x_m": magnet_position_m[0],
-                "y_m": magnet_position_m[1],
-                "z_m": magnet_position_m[2],
-                "mx": direction[0],
-                "my": direction[1],
-                "mz": direction[2],
             }
-            for column in angle_columns:
-                output_row["{}_deg".format(column)] = pose[column]
 
             fields_mT = []
             for sensor_position_m in sensor_positions_m:

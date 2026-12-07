@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """Joint dipole calibration for the existing 16-sensor Hall array data.
 
-Fits each sensor's position (x,y,z), per-axis gain, and one shared dipole
-moment magnitude. Sensor offsets are held fixed at 0 mT. Sensor axes are
-assumed aligned with world XYZ; magnet directions come from mx,my,mz.
-
-The measurement model follows:
-    B_corrected = gain * B_measured
-and the residual is:
-    B_dipole_theory - B_corrected
+Fits each sensor's x, y and z position, per-axis gain and offset, and one shared
+dipole moment magnitude. The initial sensor positions come from the input CSV.
+Magnet directions mx,my,mz point from south to north in world coordinates.
+Pose positions are converted from the recorded reference to the magnet center.
+The sensor axes are (X, -Y, -Z) relative to world XYZ, so the measurement model
+is B_measured ~= gain * B_dipole_sensor + offset.
 
 Moment and mean gain affect the field scale together, so priors around the
 nominal moment and gain=1 anchor their estimates. Because bounds are required,
@@ -29,27 +27,43 @@ from scipy.sparse import coo_matrix
 
 N_SENSORS = 16
 AXES = ("Bx", "By", "Bz")
-N_SENSOR_PARAMS = 6  # x,y,z; gain Bx,By,Bz; offsets fixed at zero
+SENSOR_AXIS_SIGNS = (1.0, -1.0, -1.0)  # World XYZ to sensor XYZ.
+N_SENSOR_PARAMS = 9  # x,y,z; gains Bx,By,Bz; offsets Bx,By,Bz
 
 MU0 = 4.0 * np.pi * 1e-7
 MU0_OVER_4PI = 1e-7
 BR_T = 1.4
-MAGNET_VOLUME_M3 = 1.57e-6
+MAGNET_RADIUS_M = 0.005
+MAGNET_LENGTH_M = 0.020
+MAGNET_VOLUME_M3 = np.pi * MAGNET_RADIUS_M**2 * MAGNET_LENGTH_M
 NOMINAL_MOMENT_A_M2 = BR_T * MAGNET_VOLUME_M3 / MU0
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = REPO_ROOT / "Data"
+
+# Chỉ cần sửa tên file trong cấu hình này để chọn dữ liệu calibration.
+# Mỗi cặp gồm (file đo trong Data/Magnetic, file tọa độ trong Data/Coordinates).
+CALIBRATION_DATASETS = [
+    ("Random_data_061226_2.csv", "Random_points_coordinates_061226_2.csv"),
+]
+SENSOR_POSITIONS_FILE = "Hall_sensor_TCP_positions_20261207_214349.csv"
+# Reference point of x,y,z in the pose CSV, along the mx,my,mz direction.
+MAGNET_POSITION_REFERENCE = "south-tip"  # "north-tip", "south-tip" or "center"
+MAGNET_CENTER_SHIFTS_M = {
+    "north-tip": -MAGNET_LENGTH_M / 2.0,
+    "south-tip": MAGNET_LENGTH_M / 2.0,
+    "center": 0.0,
+}
+
 DEFAULT_MEASUREMENTS = [
-    DATA_DIR / "Magnetic" / "Helix_data_291126.csv",
-    DATA_DIR / "Magnetic" / "Lissajous_data.csv",
+    DATA_DIR / "Magnetic" / measurement_name
+    for measurement_name, _ in CALIBRATION_DATASETS
 ]
 DEFAULT_POSES = [
-    DATA_DIR / "Coordinates" / "Helix_points_coordinates_291126.csv",
-    DATA_DIR / "Coordinates" / "Lissajous_points_coordinates.csv",
+    DATA_DIR / "Coordinates" / pose_name
+    for _, pose_name in CALIBRATION_DATASETS
 ]
-DEFAULT_SENSOR_POSITIONS = (
-    DATA_DIR / "Sensors" / "Hall_sensor_positions_4x4_absolute_mm.csv"
-)
+DEFAULT_SENSOR_POSITIONS = DATA_DIR / "Sensors" / SENSOR_POSITIONS_FILE
 
 
 def resolve_data_file(path: Path, data_subdirectory: str) -> Path:
@@ -63,7 +77,7 @@ def resolve_data_file(path: Path, data_subdirectory: str) -> Path:
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Calib 16 sensor: position xyz, gain XYZ; offset bằng 0; calib moment từ."
+            "Calib 16 sensor: fit vị trí XYZ, gain/offset XYZ và moment từ."
         )
     )
     parser.add_argument(
@@ -80,22 +94,27 @@ def parse_args(argv=None):
         help="Sensor coordinates CSV file name (looked up in Data/Sensors) or path.",
     )
     parser.add_argument(
+        "--magnet-position-reference", choices=tuple(MAGNET_CENTER_SHIFTS_M),
+        default=MAGNET_POSITION_REFERENCE,
+        help="Reference point for the pose CSV coordinates (default: %(default)s).",
+    )
+    parser.add_argument(
         "--output-dir", type=Path,
         default=Path(__file__).resolve().parent,
         help="Directory for the three calibration result CSVs.",
     )
     parser.add_argument(
-        "--position-bound-mm", type=float, nargs=3, default=(20.0, 15.0, 2.0),
+        "--position-bound-mm", type=float, nargs=3, default=(5.0, 5.0, 5.0),
         metavar=("DX", "DY", "DZ"),
-        help="Symmetric xyz position bounds around the sensor CSV values, in mm.",
+        help="Symmetric XYZ position bounds around the sensor CSV values, in mm.",
     )
     parser.add_argument(
         "--position-prior-mm", type=float, nargs=3, default=(10.0, 7.5, 1.0),
         metavar=("SX", "SY", "SZ"),
-        help="Position prior standard deviations in mm.",
+        help="XYZ position prior standard deviations in mm.",
     )
     parser.add_argument(
-        "--gain-bounds", type=float, nargs=2, default=(0.5, 1.5),
+        "--gain-bounds", type=float, nargs=2, default=(0.2, 1.5),
         metavar=("LOWER", "UPPER"),
         help="Per-axis gain bounds; initial and prior gain is 1.",
     )
@@ -104,8 +123,17 @@ def parse_args(argv=None):
         help="Gain prior standard deviation around 1.",
     )
     parser.add_argument(
-        "--exclude-sensors", nargs="*", type=int, default=(5, 6, 16),
-        help="Sensor numbers to exclude from calibration (default: 5 6 16).",
+        "--offset-bounds", type=float, nargs=2, default=(-1.0, 1.0),
+        metavar=("LOWER", "UPPER"),
+        help="Per-axis offset bounds in mT; initial and prior offset is 0.",
+    )
+    parser.add_argument(
+        "--offset-prior-sigma", type=float, default=0.25,
+        help="Offset prior standard deviation around 0 mT.",
+    )
+    parser.add_argument(
+        "--exclude-sensors", nargs="*", type=int, default=(),
+        help="Sensor numbers to exclude from calibration.",
     )
     parser.add_argument(
         "--moment-initial", type=float, default=NOMINAL_MOMENT_A_M2,
@@ -113,7 +141,7 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--moment-bounds", type=float, nargs=2,
-        default=(0.5 * NOMINAL_MOMENT_A_M2, 1.5 * NOMINAL_MOMENT_A_M2),
+        default=(0.5 * NOMINAL_MOMENT_A_M2, 2 * NOMINAL_MOMENT_A_M2),
         metavar=("LOWER", "UPPER"),
         help="Absolute shared moment bounds in A*m^2.",
     )
@@ -126,7 +154,7 @@ def parse_args(argv=None):
         help="Field residual scale used by the robust least-squares objective, in mT.",
     )
     parser.add_argument(
-        "--max-nfev", type=int, default=500,
+        "--max-nfev", type=int, default=5000,
         help="Maximum number of function evaluations.",
     )
     args = parser.parse_args(argv)
@@ -135,7 +163,7 @@ def parse_args(argv=None):
         parser.error("--measurements and --poses must contain the same number of files.")
     positive_values = [
         *args.position_bound_mm, *args.position_prior_mm,
-        *args.gain_bounds, args.gain_prior_sigma,
+        *args.gain_bounds, args.gain_prior_sigma, args.offset_prior_sigma,
         args.moment_initial, *args.moment_bounds,
         args.moment_prior_fraction, args.field_scale_mt,
     ]
@@ -145,6 +173,11 @@ def parse_args(argv=None):
         parser.error("Gain bounds must satisfy LOWER < UPPER.")
     if not args.gain_bounds[0] <= 1.0 <= args.gain_bounds[1]:
         parser.error("Gain bounds must include the initial gain of 1.")
+    if (not np.isfinite(args.offset_bounds).all()
+            or args.offset_bounds[0] >= args.offset_bounds[1]):
+        parser.error("Offset bounds must be finite and satisfy LOWER < UPPER.")
+    if not args.offset_bounds[0] <= 0.0 <= args.offset_bounds[1]:
+        parser.error("Offset bounds must include the initial offset of 0 mT.")
     if not args.moment_bounds[0] < args.moment_bounds[1]:
         parser.error("Moment bounds must satisfy LOWER < UPPER.")
     if not args.moment_bounds[0] <= args.moment_initial <= args.moment_bounds[1]:
@@ -297,11 +330,11 @@ def load_paired_dataset(measurement_path: Path, pose_path: Path):
 
 
 def dipole_field_mt(magnet_positions, directions, sensor_positions, moment):
-    """Ideal dipole field at every sensor, in mT; positions are in metres."""
+    """Ideal dipole field in world XYZ, in mT; magnet positions are centers in m."""
     r_vec = sensor_positions[None, :, :] - magnet_positions[:, None, :]
     radius = np.linalg.norm(r_vec, axis=2, keepdims=True)
     if not np.isfinite(radius).all() or np.any(radius <= 1e-9):
-        raise ValueError("A sensor position coincides with a magnet pose.")
+        raise ValueError("A sensor position coincides with a magnet center.")
     m_vec = moment * directions
     mdotr = np.sum(r_vec * m_vec[:, None, :], axis=2, keepdims=True)
     return (1e3 * MU0_OVER_4PI) * (
@@ -309,8 +342,17 @@ def dipole_field_mt(magnet_positions, directions, sensor_positions, moment):
     )
 
 
+def predict_measurement_mt(magnet_positions, directions, sensor_params, moment):
+    """Predict the recorded sensor channels, including gain and offset."""
+    field_world = dipole_field_mt(
+        magnet_positions, directions, sensor_params[:, :3], moment
+    )
+    field_sensor = field_world * SENSOR_AXIS_SIGNS
+    return field_sensor * sensor_params[None, :, 3:6] + sensor_params[None, :, 6:9]
+
+
 def make_jacobian_sparsity(n_samples, active_sensor_indices):
-    """Sparsity for active sensor parameters and one shared moment."""
+    """Sparsity for fitted sensor parameters and one shared moment."""
     n_active = len(active_sensor_indices)
     n_sensor_parameters = n_active * N_SENSOR_PARAMS
     n_field_rows = n_samples * n_active * 3
@@ -349,24 +391,28 @@ def optimize_calibration(args, sensor_positions, magnet_positions,
     initial_all[:, :3] = sensor_positions
     initial_all[:, 3:6] = 1.0
 
-    initial_sensors = initial_all[active_sensor_indices].copy()
+    initial_sensors = initial_all[active_sensor_indices]
     n_active = len(active_sensor_indices)
     n_sensor_parameters = n_active * N_SENSOR_PARAMS
     x0 = np.r_[initial_sensors.ravel(), args.moment_initial]
 
-    pos_bound_m = np.asarray(args.position_bound_mm, dtype=float) / 1000.0
-    pos_prior_m = np.asarray(args.position_prior_mm, dtype=float) / 1000.0
-    lower_sensors = initial_sensors.copy()
-    upper_sensors = initial_sensors.copy()
-    lower_sensors[:, :3] -= pos_bound_m
-    upper_sensors[:, :3] += pos_bound_m
-    lower_sensors[:, 3:6] = args.gain_bounds[0]
-    upper_sensors[:, 3:6] = args.gain_bounds[1]
-    lower = np.r_[lower_sensors.ravel(), args.moment_bounds[0]]
-    upper = np.r_[upper_sensors.ravel(), args.moment_bounds[1]]
+    position_bound_m = np.asarray(args.position_bound_mm, dtype=float) / 1000.0
+    position_prior_m = np.asarray(args.position_prior_mm, dtype=float) / 1000.0
+    lower_fit = initial_sensors.copy()
+    upper_fit = initial_sensors.copy()
+    lower_fit[:, :3] -= position_bound_m
+    upper_fit[:, :3] += position_bound_m
+    lower_fit[:, 3:6] = args.gain_bounds[0]
+    upper_fit[:, 3:6] = args.gain_bounds[1]
+    lower_fit[:, 6:9] = args.offset_bounds[0]
+    upper_fit[:, 6:9] = args.offset_bounds[1]
+    lower = np.r_[lower_fit.ravel(), args.moment_bounds[0]]
+    upper = np.r_[upper_fit.ravel(), args.moment_bounds[1]]
 
     moment_prior_sigma = args.moment_prior_fraction * args.moment_initial
-    gain_prior = args.gain_prior_sigma
+    sensor_prior_scales = np.r_[
+        position_prior_m, [args.gain_prior_sigma] * 3, [args.offset_prior_sigma] * 3
+    ]
     field_scale = args.field_scale_mt
     measured_active = measured[:, active_sensor_indices, :]
 
@@ -375,27 +421,21 @@ def optimize_calibration(args, sensor_positions, magnet_positions,
             n_active, N_SENSOR_PARAMS
         )
         moment = parameters[n_sensor_parameters]
-        theory = dipole_field_mt(
-            magnet_positions, directions, sensor_params[:, :3], moment
+        predicted_measurement = predict_measurement_mt(
+            magnet_positions, directions, sensor_params, moment
         )
-        corrected_measurement = measured_active * sensor_params[None, :, 3:6]
-        magnetic = (theory - corrected_measurement) / field_scale
+        magnetic = (predicted_measurement - measured_active) / field_scale
 
-        prior_position = (
-            sensor_params[:, :3] - initial_sensors[:, :3]
-        ) / pos_prior_m
-        prior_gain = (sensor_params[:, 3:6] - 1.0) / gain_prior
-        prior_parameters = np.column_stack(
-            (prior_position, prior_gain)
+        prior_parameters = (
+            (sensor_params - initial_sensors) / sensor_prior_scales
         ).ravel()
         prior_moment = np.asarray([
             (moment - args.moment_initial) / moment_prior_sigma
         ])
         return np.r_[magnetic.ravel(), prior_parameters, prior_moment]
 
-    x_scale_sensor = np.r_[pos_prior_m, [gain_prior] * 3]
     x_scale = np.r_[
-        np.tile(x_scale_sensor, n_active), moment_prior_sigma
+        np.tile(sensor_prior_scales, n_active), moment_prior_sigma
     ]
     result = least_squares(
         residual,
@@ -420,24 +460,22 @@ def optimize_calibration(args, sensor_positions, magnet_positions,
         raise RuntimeError(
             f"Calibration did not converge successfully: {result.message}"
         )
-    all_sensor_params = initial_all
-    all_sensor_params[active_sensor_indices] = result.x[
+    initial_all[active_sensor_indices] = result.x[
         :n_sensor_parameters
     ].reshape(n_active, N_SENSOR_PARAMS)
     moment = float(result.x[n_sensor_parameters])
-    return all_sensor_params, moment, result
+    return initial_all, moment, result
 
 def save_results(output_dir, sensor_params, moment, args, measured,
                  magnet_positions, directions, active_sensor_indices):
     output_dir.mkdir(parents=True, exist_ok=True)
     positions_mm = sensor_params[:, :3] * 1000.0
-    offsets_mt = np.zeros((N_SENSORS, 3), dtype=float)
     gains = sensor_params[:, 3:6]
-    theory = dipole_field_mt(
-        magnet_positions, directions, sensor_params[:, :3], moment
+    offsets_mt = sensor_params[:, 6:9]
+    predicted_measurement = predict_measurement_mt(
+        magnet_positions, directions, sensor_params, moment
     )
-    corrected = measured * gains[None, :, :]
-    errors_mt = theory - corrected
+    errors_mt = predicted_measurement - measured
     active_errors = errors_mt[:, active_sensor_indices, :]
     active_rmse_axis = 1000.0 * np.sqrt(np.mean(active_errors**2, axis=0))
     rmse_axis_ut = np.full((N_SENSORS, 3), np.nan, dtype=float)
@@ -474,6 +512,7 @@ def save_results(output_dir, sensor_params, moment, args, measured,
         "Br_T": BR_T,
         "magnet_volume_m3": MAGNET_VOLUME_M3,
         "gain_prior_center": 1.0,
+        "offset_prior_center_mT": 0.0,
         "field_RMSE_uT": float(np.sqrt(np.mean(errors_mt[:, active_sensor_indices, :]**2)) * 1000.0),
         "n_samples": len(measured),
         "n_sensors_used": len(active_sensor_indices),
@@ -534,8 +573,10 @@ def main(argv=None):
             f"{len(measured)} paired samples"
         )
 
-    magnet_positions = np.concatenate(pose_parts, axis=0)
+    magnet_reference_positions = np.concatenate(pose_parts, axis=0)
     directions = np.concatenate(direction_parts, axis=0)
+    center_shift_m = MAGNET_CENTER_SHIFTS_M[args.magnet_position_reference]
+    magnet_centers = magnet_reference_positions + center_shift_m * directions
     measured = np.concatenate(measured_parts, axis=0)
     if not np.isfinite(measured).all():
         raise ValueError("Magnetic data contains non-finite values.")
@@ -560,19 +601,24 @@ def main(argv=None):
     print(f"Sensor count: {N_SENSORS}")
     print(f"Paired pose samples: {len(measured)}")
     print(f"Sensors used: {len(active_sensor_indices)}; excluded: {list(args.exclude_sensors)}")
-    print("Offsets fixed at 0 mT for all sensors and axes.")
+    print(
+        f"Magnet pose reference: {args.magnet_position_reference}; "
+        f"center shift along mx,my,mz: {center_shift_m * 1000.0:+g} mm."
+    )
+    print("Fitting sensor X, Y and Z around the CSV positions.")
+    print("Fitting gain and offset in sensor axes (X, -Y, -Z) relative to world XYZ.")
     print(f"Initial shared moment: {args.moment_initial:.6g} A*m^2")
     print(
         "Moment is calibrated with bounds and a prior around Br*V/mu0."
     )
 
     sensor_params, moment, result = optimize_calibration(
-        args, sensor_positions, magnet_positions, directions, measured,
+        args, sensor_positions, magnet_centers, directions, measured,
         active_sensor_indices,
     )
     errors_mt, _ = save_results(
         args.output_dir, sensor_params, moment, args, measured,
-        magnet_positions, directions, active_sensor_indices,
+        magnet_centers, directions, active_sensor_indices,
     )
     print(f"\nSolver: {result.message}")
     print(f"Function evaluations: {result.nfev}")
