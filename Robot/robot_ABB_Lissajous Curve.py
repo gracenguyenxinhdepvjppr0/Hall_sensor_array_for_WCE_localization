@@ -32,9 +32,9 @@ SENSOR_FILE = r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\optimiza
 # ==============================================================================
 # TOOL OFFSET
 # ==============================================================================
-TOOL_OFFSET_X = -3.0
+TOOL_OFFSET_X = -22.0
 TOOL_OFFSET_Y = 0.0
-TOOL_OFFSET_Z = 98.5
+TOOL_OFFSET_Z = 98.25
 
 # ==============================================================================
 # LISSAJOUS LIMITS RELATIVE TO START TOOLTIP (mm)

@@ -3,8 +3,8 @@
 
 Fits each sensor's x, y and z position, per-axis gain and offset, and one shared
 dipole moment magnitude. The initial sensor positions come from the input CSV.
-Magnet directions mx,my,mz point from south to north in world coordinates.
-Pose positions are converted from the recorded reference to the magnet center.
+The magnetic moment points opposite to the recorded world-frame axis (mx,my,mz).
+Magnet positions are taken directly from x, y and z in the pose CSV (metres).
 The sensor axes are (X, -Y, -Z) relative to world XYZ, so the measurement model
 is B_measured ~= gain * B_dipole_sensor + offset.
 
@@ -34,7 +34,7 @@ MU0 = 4.0 * np.pi * 1e-7
 MU0_OVER_4PI = 1e-7
 BR_T = 1.4
 MAGNET_RADIUS_M = 0.005
-MAGNET_LENGTH_M = 0.020
+MAGNET_LENGTH_M = 0.010
 MAGNET_VOLUME_M3 = np.pi * MAGNET_RADIUS_M**2 * MAGNET_LENGTH_M
 NOMINAL_MOMENT_A_M2 = BR_T * MAGNET_VOLUME_M3 / MU0
 
@@ -44,16 +44,9 @@ DATA_DIR = REPO_ROOT / "Data"
 # Chỉ cần sửa tên file trong cấu hình này để chọn dữ liệu calibration.
 # Mỗi cặp gồm (file đo trong Data/Magnetic, file tọa độ trong Data/Coordinates).
 CALIBRATION_DATASETS = [
-    ("Random_data_061226_2.csv", "Random_points_coordinates_061226_2.csv"),
+    ("Random_data_171226.csv", "Random_points_coordinates_171226.csv"),
 ]
-SENSOR_POSITIONS_FILE = "Hall_sensor_TCP_positions_20261207_214349.csv"
-# Reference point of x,y,z in the pose CSV, along the mx,my,mz direction.
-MAGNET_POSITION_REFERENCE = "south-tip"  # "north-tip", "south-tip" or "center"
-MAGNET_CENTER_SHIFTS_M = {
-    "north-tip": -MAGNET_LENGTH_M / 2.0,
-    "south-tip": MAGNET_LENGTH_M / 2.0,
-    "center": 0.0,
-}
+SENSOR_POSITIONS_FILE = "Hall_sensor_positions_20261217_145817.csv"
 
 DEFAULT_MEASUREMENTS = [
     DATA_DIR / "Magnetic" / measurement_name
@@ -94,11 +87,6 @@ def parse_args(argv=None):
         help="Sensor coordinates CSV file name (looked up in Data/Sensors) or path.",
     )
     parser.add_argument(
-        "--magnet-position-reference", choices=tuple(MAGNET_CENTER_SHIFTS_M),
-        default=MAGNET_POSITION_REFERENCE,
-        help="Reference point for the pose CSV coordinates (default: %(default)s).",
-    )
-    parser.add_argument(
         "--output-dir", type=Path,
         default=Path(__file__).resolve().parent,
         help="Directory for the three calibration result CSVs.",
@@ -114,7 +102,7 @@ def parse_args(argv=None):
         help="XYZ position prior standard deviations in mm.",
     )
     parser.add_argument(
-        "--gain-bounds", type=float, nargs=2, default=(0.2, 1.5),
+        "--gain-bounds", type=float, nargs=2, default=(0.5, 1.5),
         metavar=("LOWER", "UPPER"),
         help="Per-axis gain bounds; initial and prior gain is 1.",
     )
@@ -335,7 +323,7 @@ def dipole_field_mt(magnet_positions, directions, sensor_positions, moment):
     radius = np.linalg.norm(r_vec, axis=2, keepdims=True)
     if not np.isfinite(radius).all() or np.any(radius <= 1e-9):
         raise ValueError("A sensor position coincides with a magnet center.")
-    m_vec = moment * directions
+    m_vec = -moment * directions
     mdotr = np.sum(r_vec * m_vec[:, None, :], axis=2, keepdims=True)
     return (1e3 * MU0_OVER_4PI) * (
         3.0 * r_vec * mdotr / radius**5 - m_vec[:, None, :] / radius**3
@@ -573,10 +561,8 @@ def main(argv=None):
             f"{len(measured)} paired samples"
         )
 
-    magnet_reference_positions = np.concatenate(pose_parts, axis=0)
+    magnet_positions = np.concatenate(pose_parts, axis=0)
     directions = np.concatenate(direction_parts, axis=0)
-    center_shift_m = MAGNET_CENTER_SHIFTS_M[args.magnet_position_reference]
-    magnet_centers = magnet_reference_positions + center_shift_m * directions
     measured = np.concatenate(measured_parts, axis=0)
     if not np.isfinite(measured).all():
         raise ValueError("Magnetic data contains non-finite values.")
@@ -601,10 +587,7 @@ def main(argv=None):
     print(f"Sensor count: {N_SENSORS}")
     print(f"Paired pose samples: {len(measured)}")
     print(f"Sensors used: {len(active_sensor_indices)}; excluded: {list(args.exclude_sensors)}")
-    print(
-        f"Magnet pose reference: {args.magnet_position_reference}; "
-        f"center shift along mx,my,mz: {center_shift_m * 1000.0:+g} mm."
-    )
+    print("Using magnet positions directly from the pose CSV.")
     print("Fitting sensor X, Y and Z around the CSV positions.")
     print("Fitting gain and offset in sensor axes (X, -Y, -Z) relative to world XYZ.")
     print(f"Initial shared moment: {args.moment_initial:.6g} A*m^2")
@@ -613,12 +596,12 @@ def main(argv=None):
     )
 
     sensor_params, moment, result = optimize_calibration(
-        args, sensor_positions, magnet_centers, directions, measured,
+        args, sensor_positions, magnet_positions, directions, measured,
         active_sensor_indices,
     )
     errors_mt, _ = save_results(
         args.output_dir, sensor_params, moment, args, measured,
-        magnet_centers, directions, active_sensor_indices,
+        magnet_positions, directions, active_sensor_indices,
     )
     print(f"\nSolver: {result.message}")
     print(f"Function evaluations: {result.nfev}")

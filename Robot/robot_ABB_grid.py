@@ -35,9 +35,9 @@ SENSOR_FILE = r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\optimiza
 # ==============================================================================
 # TOOL OFFSET
 # ==============================================================================
-TOOL_OFFSET_X = -27.0
+TOOL_OFFSET_X = -22.0
 TOOL_OFFSET_Y = 0.0
-TOOL_OFFSET_Z = 93.5
+TOOL_OFFSET_Z = 98.25
 
 # ==============================================================================
 # START MAGNET TIP POSITION (mm, in the workobject used by RAPID)

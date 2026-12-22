@@ -13,6 +13,11 @@
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 typedef struct { err_t err; uint32_t tx, rx; } fail_info_t;
+typedef struct {
+    float estimate_mT;
+    float variance_mT2;
+    bool initialized;
+} mag_kalman_t;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -24,7 +29,7 @@ typedef struct { err_t err; uint32_t tx, rx; } fail_info_t;
 #define UART_RX_LINE_SIZE 64
 #define CAPTURE_FRAME_COUNT 5
 
-#define MAG_FILTER_ALPHA    0.025f
+#define MAG_KALMAN_Q_MT2  0.0f      /* Robot đứng yên trong một CAPTURE */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -95,8 +100,26 @@ static const float Bz_off_uT[4][4] = {
 		{-167.509972f, -201.7141052f, -162.9472849f, -178.4738341f}
 };
 
-static float B_filter[N_SENSOR][3];
-static uint8_t filter_initialized[N_SENSOR][3];
+/* Phương sai mẫu (mT²), theo sensor */
+static const float mag_kalman_r_mT2[N_SENSOR][3] = {
+    { 5.2393024e-05f, 5.5771892e-05f, 1.0772551e-05f }, /*  1 */
+    { 5.3073433e-05f, 4.6647710e-05f, 9.1187935e-06f }, /*  2 */
+    { 5.0998963e-05f, 5.9935393e-05f, 1.0082087e-05f }, /*  3 */
+    { 4.5531737e-05f, 4.3770135e-05f, 9.3139322e-06f }, /*  4 */
+    { 4.6356328e-05f, 5.1873547e-05f, 9.9896230e-06f }, /*  5 */
+    { 4.7656598e-05f, 4.8720768e-05f, 1.0816022e-05f }, /*  6 */
+    { 6.0025906e-05f, 4.8284335e-05f, 1.2214225e-05f }, /*  7 */
+    { 5.6947203e-05f, 4.1063195e-05f, 9.7738015e-06f }, /*  8 */
+    { 4.8898601e-05f, 4.0719304e-05f, 9.7866208e-06f }, /*  9 */
+    { 5.4307344e-05f, 4.9390281e-05f, 8.6399392e-06f }, /* 10 */
+    { 4.2713542e-05f, 5.6096036e-05f, 9.6723403e-06f }, /* 11 */
+    { 5.3070075e-05f, 5.7905663e-05f, 1.0863594e-05f }, /* 12 */
+    { 4.3003244e-05f, 4.4751733e-05f, 9.1587630e-06f }, /* 13 */
+    { 4.5052915e-05f, 4.6811318e-05f, 8.8199170e-06f }, /* 14 */
+    { 4.2491985e-05f, 4.0627495e-05f, 9.2266697e-06f }, /* 15 */
+    { 5.3041909e-05f, 6.4314706e-05f, 9.4722625e-06f }, /* 16 */
+};
+static mag_kalman_t mag_kalman[N_SENSOR][3];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -278,7 +301,7 @@ static uint16_t ring_lap(uint8_t bus, lap_job_t job, uint8_t arg)
 static err_t job_init   (TMAG5170_t *d, uint8_t idx, uint8_t step) { (void)idx; return TMAG5170_InitStep(d, step); }
 static err_t job_trigger(TMAG5170_t *d, uint8_t idx, uint8_t arg)  { (void)idx; (void)arg; return TMAG5170_Trigger(d); }
 static err_t job_axis   (TMAG5170_t *d, uint8_t idx, uint8_t axis) { return TMAG5170_ReadAxis(d, axis, &raw_code[idx][axis]); }
-static err_t job_temp   (TMAG5170_t *d, uint8_t idx, uint8_t arg)  { (void)arg; return TMAG5170_ReadTemp(d, &temp_code[idx]); }
+//static err_t job_temp   (TMAG5170_t *d, uint8_t idx, uint8_t arg)  { (void)arg; return TMAG5170_ReadTemp(d, &temp_code[idx]); }
 
 /* Khởi tạo 16 cảm biến: từng bước cấu hình chạy hết một vòng trên bus 0 rồi bus 1 */
 static void TMAG5170_InitAll(void)
@@ -300,22 +323,21 @@ static void TMAG5170_InitAll(void)
     }
 }
 
-//EMA Filter:
-static inline float Magnetic_Filter(
-    uint8_t sensor,
-    uint8_t axis,
-    float input)
+/* Kalman 1D cho từng trục. Với Q = 0, ước lượng là trung bình các mẫu hợp lệ. */
+static inline float mag_kalman_update(mag_kalman_t *state, float measurement_mT, float noise_variance_mT2)
 {
-    if (!filter_initialized[sensor][axis]) {
-        B_filter[sensor][axis] = input;
-        filter_initialized[sensor][axis] = 1;
-    } else {
-        B_filter[sensor][axis] +=
-            MAG_FILTER_ALPHA *
-            (input - B_filter[sensor][axis]);
+    if (!state->initialized) {
+        state->estimate_mT = measurement_mT;
+        state->variance_mT2 = noise_variance_mT2;
+        state->initialized = true;
+        return state->estimate_mT;
     }
 
-    return B_filter[sensor][axis];
+    const float predicted_variance = state->variance_mT2 + MAG_KALMAN_Q_MT2;
+    const float gain = predicted_variance / (predicted_variance + noise_variance_mT2);
+    state->estimate_mT += gain * (measurement_mT - state->estimate_mT);
+    state->variance_mT2 = (1.0f - gain) * predicted_variance;
+    return state->estimate_mT;
 }
 
 /* Quét 16 cảm biến -> Bx, By, Bz (mT). Cảm biến lỗi: giữ giá trị cũ, bật bit trong err_mask.
@@ -330,33 +352,27 @@ static void Scan16(void)
      delay_us(3000);                                  /* ~2.44 ms với 32x, 3 trục */
      for (uint8_t axis = 0; axis < 3; axis++)
          for (uint8_t b = 0; b < N_BUS; b++) fail |= ring_lap(b, job_axis, axis);
-#if TMAG_TEMP_EN
-    for (uint8_t b = 0; b < N_BUS; b++) fail |= ring_lap(b, job_temp, 0);
-#endif
+// #if TMAG_TEMP_EN
+//     for (uint8_t b = 0; b < N_BUS; b++) fail |= ring_lap(b, job_temp, 0);
+// #endif
+
     for (uint8_t i = 0; i < N_SENSOR; i++)
     {
         if (fail & (1u << i)) continue;
         const TMAG5170_t *d = &tmag[i / N_PER_BUS];
-#if TMAG_TEMP_EN
-        float t = TMAG5170_CodeToC(temp_code[i]);
-        Temp[i / 4][i % 4] = t;
- //       if ((cal_mask & (1u << i)) && (dT > CAL_STALE_C || dT < -CAL_STALE_C)) stale |= (uint16_t)(1u << i);
-#endif
-        float bx_raw =
-            TMAG5170_CodeToMT(d, raw_code[i][0])
-            - Bx_off_uT[i / 4][i % 4] / 1000.0f;
+// #if TMAG_TEMP_EN
+//         float t = TMAG5170_CodeToC(temp_code[i]);
+//         Temp[i / 4][i % 4] = t;
+//  //       if ((cal_mask & (1u << i)) && (dT > CAL_STALE_C || dT < -CAL_STALE_C)) stale |= (uint16_t)(1u << i);
+// #endif
 
-        float by_raw =
-            TMAG5170_CodeToMT(d, raw_code[i][1])
-            - By_off_uT[i / 4][i % 4] / 1000.0f;
+        float bx_raw = TMAG5170_CodeToMT(d, raw_code[i][0]) - Bx_off_uT[i / 4][i % 4] / 1000.0f;
+        float by_raw = TMAG5170_CodeToMT(d, raw_code[i][1]) - By_off_uT[i / 4][i % 4] / 1000.0f;
+        float bz_raw = TMAG5170_CodeToMT(d, raw_code[i][2]) - Bz_off_uT[i / 4][i % 4] / 1000.0f;
 
-        float bz_raw =
-            TMAG5170_CodeToMT(d, raw_code[i][2])
-            - Bz_off_uT[i / 4][i % 4] / 1000.0f;
-
-        Bx[i / 4][i % 4] = Magnetic_Filter(i, 0, bx_raw);
-        By[i / 4][i % 4] = Magnetic_Filter(i, 1, by_raw);
-        Bz[i / 4][i % 4] = Magnetic_Filter(i, 2, bz_raw);
+        Bx[i / 4][i % 4] = mag_kalman_update(&mag_kalman[i][0], bx_raw, mag_kalman_r_mT2[i][0]);
+        By[i / 4][i % 4] = mag_kalman_update(&mag_kalman[i][1], by_raw, mag_kalman_r_mT2[i][1]);
+        Bz[i / 4][i % 4] = mag_kalman_update(&mag_kalman[i][2], bz_raw, mag_kalman_r_mT2[i][2]);
     }
     err_mask = fail;
 }
@@ -536,6 +552,9 @@ int main(void)
       }
 
       send_uart_status("ACK", sample_id, frame_count);
+
+      /* Mỗi CAPTURE là một điểm đo độc lập, có thể khác vị trí trước. */
+      memset(mag_kalman, 0, sizeof mag_kalman);
 
       static uint32_t c_prev;
       uint32_t k = SystemCoreClock / 1000000u;         /* chu kỳ / us */

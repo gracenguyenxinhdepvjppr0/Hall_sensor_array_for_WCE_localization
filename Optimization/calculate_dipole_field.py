@@ -1,9 +1,9 @@
 """Tính từ trường lưỡng cực tại mảng Hall 4x4 cho từng pose nam châm.
 
-CSV quỹ đạo: x/y/z theo mét, mx/my/mz là hướng moment trong hệ robot/base.
-Vị trí x/y/z trong CSV được đo tại đầu nam châm (cực nam); mx/my/mz hướng từ
-cực nam sang cực bắc. Tâm lưỡng cực nằm cách đầu nam 10 mm theo hướng đó.
-CSV sensor: x_mm/y_mm/z_mm theo milimét, trong cùng hệ tọa độ.
+Tọa độ x/y/z trong CSV quỹ đạo là vị trí dùng trực tiếp cho mô hình, theo mét.
+CSV sensor chứa x_mm/y_mm/z_mm theo milimét, trong cùng hệ tọa độ robot/base.
+Khoảng cách được tính từ XYZ của pose đến XYZ của từng sensor sau khi đổi sang mét.
+Hướng mx/my/mz và --polarity xác định chiều moment.
 Moment mặc định: 1.622296606 A*m^2; có thể thay bằng --moment-am2.
 Kết quả: sample_id và 48 thành phần Bx/By/Bz theo sensor, đơn vị mT.
 """
@@ -22,17 +22,13 @@ for _stream in (sys.stdout, sys.stderr):
 
 MU0_OVER_4PI = 1.0e-7  # T*m/A
 DEFAULT_MOMENT_AM2 = 1.622296606
-MAGNET_LENGTH_M = 0.020  # 20 mm; CSV position references the south tip.
 NUM_SENSORS = 16
 AXES = (("Bx", 0), ("By", 1), ("Bz", 2))
 
-COORDINATES_CSV = Path(
-    r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Data\Coordinates\Random_points_coordinates_061226_2.csv"
-)
-SENSOR_POSITIONS_CSV = Path(
-    r"C:\Users\Admin\OneDrive\Documents\Hall_sensor_array\Git\Data\Sensors\Hall_sensor_TCP_positions_20261207_214349.csv"
-)
-DEFAULT_OUTPUT_CSV = Path(__file__).resolve().parent / "Random_B_model_061226_2.csv"
+DATA_DIR = Path(__file__).resolve().parents[1] / "Data"
+COORDINATES_CSV = DATA_DIR / "Coordinates" / "Random_points_coordinates_171226.csv"
+SENSOR_POSITIONS_CSV = DATA_DIR / "Sensors" / "Hall_sensor_positions_20261217_145817.csv"
+DEFAULT_OUTPUT_CSV = Path(__file__).resolve().parent / "Random_B_model_171226.csv"
 
 
 def read_csv_rows(path: Path) -> List[Dict[str, str]]:
@@ -77,7 +73,7 @@ def dipole_field_tesla(
     """Tính B tại sensor; vector r hướng từ tâm nam châm tới sensor."""
     r = tuple(sensor_position_m[i] - magnet_position_m[i] for i in range(3))
     distance = math.sqrt(sum(component * component for component in r))
-    if distance <= 1.0e-12:
+    if distance <= 1.0e-9:
         raise ValueError("Sensor trùng tâm nam châm; mô hình lưỡng cực không xác định.")
 
     r_hat = tuple(component / distance for component in r)
@@ -154,7 +150,7 @@ def main() -> None:
         writer.writeheader()
 
         for row_number, pose in enumerate(poses, start=2):
-            recorded_position_m = tuple(
+            magnet_position_m = tuple(
                 finite_float(pose, axis, row_number) for axis in ("x", "y", "z")
             )
             direction = tuple(
@@ -164,10 +160,6 @@ def main() -> None:
             if direction_norm <= 1.0e-12:
                 raise ValueError("Vector mx,my,mz bằng 0 tại dòng {}.".format(row_number))
             unit_direction = tuple(component / direction_norm for component in direction)
-            magnet_position_m = tuple(
-                recorded_position_m[i] + 0.5 * MAGNET_LENGTH_M * unit_direction[i]
-                for i in range(3)
-            )
             moment = tuple(
                 args.polarity * moment_magnitude * component
                 for component in unit_direction

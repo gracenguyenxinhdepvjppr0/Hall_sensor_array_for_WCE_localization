@@ -14,9 +14,9 @@ from datetime import datetime
 # ==============================================================================
 # Absolute robot-frame coordinate of Sensor 1 (top-left), in meters. 
 # Lấy tọa độ thật nhập vào đây 
-SENSOR1_X_ABS = -0.08150  # m = -0.05 mm
-SENSOR1_Y_ABS =  0.74281  # m = 648.15 mm
-SENSOR1_Z_ABS = -0.75563  # m = -34.94 mm
+SENSOR1_X_ABS =  0.04416  # m = -0.05 mm
+SENSOR1_Y_ABS =  0.73544  # m = 648.15 mm
+SENSOR1_Z_ABS =  0.05182  # m = -34.94 mm
 
 # Same physical origin in the requested frame (+X left, +Y down):
 # 30 mm left and 120 mm below Sensor 1.
@@ -26,9 +26,9 @@ SENSOR1_OFFSET_X = -ORIGIN_OFFSET_X  # Sensor 1 relative to new origin
 SENSOR1_OFFSET_Y = -ORIGIN_OFFSET_Y
 
 # Tool tip offset relative to the new origin, in meters.
-TOOL_OFFSET_X = -0.027
+TOOL_OFFSET_X = -0.022
 TOOL_OFFSET_Y = 0.0
-TOOL_OFFSET_Z = 0.0935
+TOOL_OFFSET_Z = 0.09825
 
 # Absolute robot-frame coordinate of the new origin, in meters.
 ORIGIN_X = SENSOR1_X_ABS + ORIGIN_OFFSET_X 
