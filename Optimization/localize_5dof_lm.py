@@ -21,6 +21,7 @@ Use --view-saved to reopen the figure from an existing localization_poses.csv.
 from __future__ import annotations
 
 import argparse
+import sys
 import re
 from pathlib import Path
 from time import perf_counter
