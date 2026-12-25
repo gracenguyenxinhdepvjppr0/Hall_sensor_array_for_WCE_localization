@@ -92,6 +92,10 @@ def parse_args(argv=None):
         help="Directory for the three calibration result CSVs.",
     )
     parser.add_argument(
+        "--no-show", action="store_true",
+        help="Save calibration plots without opening Matplotlib windows.",
+    )
+    parser.add_argument(
         "--position-bound-mm", type=float, nargs=3, default=(5.0, 5.0, 5.0),
         metavar=("DX", "DY", "DZ"),
         help="Symmetric XYZ position bounds around the sensor CSV values, in mm.",
@@ -454,6 +458,50 @@ def optimize_calibration(args, sensor_positions, magnet_positions,
     moment = float(result.x[n_sensor_parameters])
     return initial_all, moment, result
 
+def save_calibration_plots(output_dir, measured, predicted, rmse_sensor_ut, active_sensor_indices, *, show=True):
+    """Save per-sensor RMSE and measured versus calibrated-model field plots."""
+    if not show:
+        import matplotlib
+
+        matplotlib.use("Agg")
+
+    from matplotlib import pyplot as plt
+
+    plot_dir = output_dir / "calibration_plots"
+    plot_dir.mkdir(parents=True, exist_ok=True)
+
+    figure, ax = plt.subplots(figsize=(10, 5), layout="constrained")
+    sensor_numbers = active_sensor_indices + 1
+    ax.bar(sensor_numbers, rmse_sensor_ut[active_sensor_indices], color="#2477ad")
+    ax.set(title="Calibration RMSE by sensor", xlabel="Sensor number", ylabel="RMSE XYZ (µT)")
+    ax.set_xticks(sensor_numbers)
+    ax.grid(axis="y", alpha=0.3)
+    ax.set_axisbelow(True)
+    figure.savefig(plot_dir / "rmse_by_sensor.png", dpi=160)
+    if not show:
+        plt.close(figure)
+
+    sample_index = np.arange(1, len(measured) + 1)
+    for sensor in active_sensor_indices:
+        figure, axes = plt.subplots(3, 1, figsize=(11, 8), layout="constrained", sharex=True)
+        figure.suptitle(f"Sensor {sensor + 1} · measured and calibrated model")
+        for axis, ax in enumerate(axes):
+            ax.plot(sample_index, measured[:, sensor, axis] * 1000.0,
+                    label="B measured", color="#d36b24", linestyle="--", linewidth=1)
+            ax.plot(sample_index, predicted[:, sensor, axis] * 1000.0,
+                    label="B calibrated model", color="#2477ad", linewidth=1)
+            ax.set_ylabel(f"{AXES[axis]} (µT)")
+            ax.grid(alpha=0.25)
+        axes[0].legend()
+        axes[-1].set_xlabel("Sample index")
+        figure.savefig(plot_dir / f"sensor_{sensor + 1:02d}_field.png", dpi=160)
+        if not show:
+            plt.close(figure)
+
+    if show:
+        plt.show(block=True)
+
+
 def save_results(output_dir, sensor_params, moment, args, measured,
                  magnet_positions, directions, active_sensor_indices):
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -527,6 +575,10 @@ def save_results(output_dir, sensor_params, moment, args, measured,
         output_dir / "calibration_metrics.csv",
         index=False,
         float_format="%.10g",
+    )
+    save_calibration_plots(
+        output_dir, measured, predicted_measurement, rmse_sensor_ut, active_sensor_indices,
+        show=not args.no_show,
     )
     return errors_mt, measured_std_ut
 
@@ -611,6 +663,7 @@ def main(argv=None):
     print(f"  {args.output_dir / 'calibrated_sensor_parameters.csv'}")
     print(f"  {args.output_dir / 'calibrated_moment.csv'}")
     print(f"  {args.output_dir / 'calibration_metrics.csv'}")
+    print(f"  {args.output_dir / 'calibration_plots'}")
 
 
 if __name__ == "__main__":

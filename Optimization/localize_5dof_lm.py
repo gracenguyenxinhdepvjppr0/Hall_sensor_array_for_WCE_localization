@@ -13,9 +13,9 @@ Each correction gain is calculated as 1 / gain from gain_Bx/By/Bz in the CSV.
 The matching calibrated_moment.csv is read next to the calibration CSV by default.
 Ground-truth initialization is for evaluating convergence from the known pose.
 Use --initialization field to initialize from the magnetic measurements.
-The output directory contains the result CSVs and the PNG figure.
-The script opens a Matplotlib Figure 1 with the 3D path and X/Y/Z comparisons.
-Use --view-saved to reopen the figure from an existing localization_poses.csv.
+The output directory contains the result CSVs and two PNG figures.
+The figures show 3D positions and X/Y/Z/pitch/yaw by sample.
+Use --view-saved to reopen both figures from an existing localization_poses.csv.
 """
 
 from __future__ import annotations
@@ -395,160 +395,68 @@ def evaluate(sample_ids, truth, truth_axes, estimated, estimated_axes, diagnosti
     return results, summary
 
 
-def save_coordinate_plot(results, path=None, *, estimates=None,
-                         title="Ground truth and LM position estimates", connect_trajectory=False,
-                         window=False, use_sample_ids=False, reference_xyz_mm=None, toggle_estimates=False):
-    """Plot positions in 3D and by sample, optionally with a background point cloud."""
-    truth_columns = [f"ground_truth_{column}" for column in POSITION_COLUMNS]
-    estimate_columns = [f"estimated_{column}" for column in POSITION_COLUMNS]
-    trajectories = {"Ground truth": results[truth_columns].to_numpy(dtype=float)}
-    estimates = {"LM estimate": results} if estimates is None else estimates
-    for label, table in estimates.items():
-        if not table["sample_id"].equals(results["sample_id"]):
-            raise ValueError(f"{label}: expected the same sample order as ground truth.")
-        xyz = table[estimate_columns].to_numpy(dtype=float, copy=True)
-        xyz[~table["success"].to_numpy(dtype=bool)] = np.nan
-        trajectories[label] = xyz
-
-    sample_order = np.arange(1, len(results) + 1)
-    sample_axis, sample_label = sample_order, "Sample order"
-    if use_sample_ids:
-        numeric_ids = pd.to_numeric(results["sample_id"], errors="coerce").to_numpy(dtype=float)
-        if np.isfinite(numeric_ids).all() and results["sample_id"].is_unique:
-            sample_axis, sample_label = numeric_ids, "Sample ID (original CSV)"
-    truth_color = "#182D49" if connect_trajectory else "#185C91"
-    colors = (truth_color, "#B54917", "#117B73", "#74419C", "#2062AB")
-    line_styles = ("-", "--", "-.", ":", (0, (5, 2, 1, 2, 1, 2)))
-    plot_widths = (1.2, 0.85) if connect_trajectory else (1.4, 1.1)
-    marker = None if connect_trajectory and len(results) >= 500 else "."
-    show_controls = window and toggle_estimates and bool(estimates)
-
+def make_localization_figure(window, **kwargs):
     if window:
         from matplotlib import pyplot as plt
 
-        figure = plt.figure(figsize=(14 if show_controls else 12, 6.8), layout="constrained")
-    else:
-        figure = Figure(figsize=(12, 6.8), layout="constrained")
-        FigureCanvasAgg(figure)
-    figure.get_layout_engine().set(w_pad=0.14, h_pad=0.10)
-    figure.suptitle(title, fontsize=16, fontweight="bold")
-    widths = (0.36, 1.08, 1) if show_controls else (1.08, 1)
-    grid = figure.add_gridspec(3, len(widths), width_ratios=widths)
+        return plt.figure(layout="constrained", **kwargs)
+    figure = Figure(layout="constrained", **kwargs)
+    FigureCanvasAgg(figure)
+    return figure
 
-    spatial = figure.add_subplot(grid[:, -2], projection="3d")
-    spatial.set_title("3D trajectory" if connect_trajectory else "3D positions", loc="left")
+
+def plot_localization(results, output_dir=None, *, window=False):
+    """Create separate 3D position and five-component pose figures."""
+    truth = results[[f"ground_truth_{column}" for column in POSE_COLUMNS]].to_numpy(dtype=float)
+    estimated = results[[f"estimated_{column}" for column in POSE_COLUMNS]].to_numpy(dtype=float, copy=True)
+    estimated[~results["success"].to_numpy(dtype=bool)] = np.nan
+
+    spatial_figure = make_localization_figure(window, figsize=(11, 7))
+    spatial = spatial_figure.add_subplot(111, projection="3d")
+    spatial_figure.suptitle("3D trajectory - ground truth vs LM", fontsize=16, fontweight="bold")
     spatial.set(xlabel="X (mm)", ylabel="Y (mm)", zlabel="Z (mm)")
-    plotted = np.vstack(list(trajectories.values()))
-    if reference_xyz_mm is not None:
-        reference_xyz_mm = np.unique(reference_xyz_mm, axis=0)
-        spatial.scatter(*reference_xyz_mm.T, s=9, color="#AEB8C5", alpha=0.55,
-                        depthshade=False, label="Full ground-truth grid", zorder=1)
-        spatial.computed_zorder = False
-        plotted = np.vstack((plotted, reference_xyz_mm))
-    default_z_locator = spatial.zaxis.get_major_locator()
+    spatial.plot(*truth[:, :3].T, color="#182D49", linewidth=1.15,
+                 alpha=0.9, label="Ground truth")
+    spatial.plot(*estimated[:, :3].T, color="#B54917", linewidth=0.9,
+                 linestyle="--", alpha=0.55, label="LM estimate")
+    points = np.vstack((truth[:, :3], estimated[:, :3]))
+    points = points[np.isfinite(points).all(axis=1)]
+    if len(points):
+        span = np.maximum(np.ptp(points, axis=0), 1.0)
+        # Keep Z visible while retaining the relative horizontal scale.
+        aspect = span / max(span[:2])
+        aspect[2] = max(aspect[2], 0.35)
+        spatial.set_box_aspect(aspect)
+    spatial.view_init(elev=24, azim=-60)
+    for axis in (spatial.xaxis, spatial.yaxis, spatial.zaxis):
+        axis.set_major_locator(MaxNLocator(nbins=4, min_n_ticks=3))
+        axis.pane.set_facecolor((0.96, 0.97, 0.98, 0.45))
+        axis.pane.set_edgecolor((0.8, 0.83, 0.86, 0.6))
+    spatial.legend(loc="upper left", frameon=False)
 
-    def set_spatial_aspect(points):
-        span = np.ptp(points, axis=0)
-        spatial.set_box_aspect(np.maximum(span, 1.0))
-        locator = MaxNLocator(nbins=3) if span[2] < 0.25 * max(span[:2]) else default_z_locator
-        spatial.zaxis.set_major_locator(locator)
-
-    set_spatial_aspect(plotted[np.isfinite(plotted).all(axis=1)])
-
-    x_plot = figure.add_subplot(grid[0, -1])
-    x_plot.set_title("Coordinates by sample", loc="left")
-    axis_plots = (x_plot, figure.add_subplot(grid[1, -1], sharex=x_plot),
-                  figure.add_subplot(grid[2, -1], sharex=x_plot))
-    estimate_artists = {}
-    for index, (label, xyz) in enumerate(trajectories.items()):
-        color = colors[index % len(colors)]
-        style = line_styles[index % len(line_styles)]
-        is_truth = index == 0
-        if connect_trajectory:
-            spatial_artist, = spatial.plot(*xyz.T, label=label, color=color, linestyle=style,
-                                           linewidth=1.2 if is_truth else 0.8, alpha=1.0 if is_truth else 0.55,
-                                           zorder=4 if is_truth else 2)
-        else:
-            spatial_artist = spatial.scatter(*xyz.T, s=14 if is_truth else 18, marker="o" if is_truth else "x",
-                                             color=color, label=label, depthshade=False, zorder=3 if is_truth else 2)
-        artists = [spatial_artist]
-        for axis, subplot in enumerate(axis_plots):
-            line, = subplot.plot(sample_axis, xyz[:, axis], label=label, color=color,
-                                 linestyle="None" if use_sample_ids and not connect_trajectory else style,
-                                 linewidth=plot_widths[0 if is_truth else 1], marker=marker, markersize=2.5,
-                                 alpha=0.8 if connect_trajectory and not is_truth else 1.0,
-                                 zorder=4 if is_truth else 2)
-            artists.append(line)
-        if not is_truth:
-            estimate_artists[label] = artists
-
-    legend_handles, legend_labels = spatial.get_legend_handles_labels()
-    if show_controls:
-        from matplotlib.widgets import CheckButtons
-
-        panel = figure.add_subplot(grid[0, 0])
-        panel.set_title("Estimated paths", loc="left", fontsize=11)
-        selector = CheckButtons(panel, list(estimate_artists), [True] * len(estimate_artists))
-        for index, text in enumerate(selector.labels, start=1):
-            text.set_color(colors[index % len(colors)])
-
-        def toggle_path(label):
-            selected_artists = estimate_artists[label]
-            visible = not selected_artists[0].get_visible()
-            for artist in selected_artists:
-                artist.set_visible(visible)
-
-            visible_xyz = [xyz for name, xyz in trajectories.items()
-                           if name not in estimate_artists or estimate_artists[name][0].get_visible()]
-            if reference_xyz_mm is not None:
-                visible_xyz.append(reference_xyz_mm)
-            points = np.vstack(visible_xyz)
-            points = points[np.isfinite(points).all(axis=1)]
-            spatial.set_autoscale_on(True)
-            spatial.auto_scale_xyz(*points.T, had_data=False)
-            set_spatial_aspect(points)
-            for subplot in axis_plots:
-                subplot.relim(visible_only=True)
-                subplot.autoscale(enable=True, axis="y")
-            figure.canvas.draw_idle()
-
-        selector.on_clicked(toggle_path)
-        # Matplotlib keeps weak references to widget callbacks.
-        figure._estimate_selector = selector
-        legend_handles, legend_labels = zip(*(
-            (handle, label) for handle, label in zip(legend_handles, legend_labels, strict=True)
-            if label not in estimate_artists
-        ))
-    spatial.legend(legend_handles, legend_labels, loc="upper left", frameon=False)
-
-    for axis_name, subplot in zip("XYZ", axis_plots):
-        subplot.set_ylabel(f"{axis_name} (mm)")
-        subplot.ticklabel_format(axis="y", useOffset=False)
-        subplot.grid(axis="y", color="#DBE1E7", linewidth=0.6)
-        subplot.set_axisbelow(True)
-    for subplot in axis_plots[:-1]:
-        subplot.tick_params(labelbottom=False)
-    if use_sample_ids:
-        axis_plots[-1].margins(x=0.01)
-    else:
-        axis_plots[-1].set_xlim(0.5, len(results) + 0.5)
-    axis_plots[-1].set_xlabel(sample_label)
-    axis_plots[-1].xaxis.set_major_locator(MaxNLocator(integer=True))
-    if show_controls:
-        # Keep the controls and plots stationary as the axis limits and 3D view change.
-        figure.canvas.draw()
-        figure.set_layout_engine("none")
-    if path is not None:
-        figure.savefig(path, dpi=180)
-
-
-def plot_localization(results, path=None, *, window=False):
+    pose_figure = make_localization_figure(window, figsize=(11, 11))
+    axes = pose_figure.subplots(5, 1, sharex=True)
     sample_ids = pd.to_numeric(results["sample_id"], errors="coerce").to_numpy(dtype=float)
-    consecutive = len(sample_ids) > 1 and np.all(np.diff(sample_ids) == 1)
-    save_coordinate_plot(
-        results, path, title=f"5-DOF LM vs ground truth · {len(results)} samples",
-        connect_trajectory=consecutive, use_sample_ids=True, window=window,
-    )
+    if np.isfinite(sample_ids).all():
+        samples, sample_label = sample_ids, "Sample ID"
+    else:
+        samples, sample_label = np.arange(1, len(results) + 1), "Sample order"
+    labels = ("X (mm)", "Y (mm)", "Z (mm)", "Pitch (deg)", "Yaw (deg)")
+    pose_figure.suptitle("5-DOF pose - ground truth vs LM")
+    for index, (axis, label) in enumerate(zip(axes, labels)):
+        axis.plot(samples, truth[:, index], color="#185C91", linewidth=1.3, marker=".", label="Ground truth")
+        axis.plot(samples, estimated[:, index], color="#B54917", linewidth=1.0,
+                  linestyle="--", marker="x", markersize=3, label="LM estimate")
+        axis.set_ylabel(label)
+        axis.ticklabel_format(axis="y", useOffset=False)
+        axis.grid(alpha=0.3)
+    axes[0].legend(loc="best")
+    axes[-1].set_xlabel(sample_label)
+    axes[-1].xaxis.set_major_locator(MaxNLocator(integer=True))
+
+    if output_dir is not None:
+        spatial_figure.savefig(output_dir / "localization_3d.png", dpi=180)
+        pose_figure.savefig(output_dir / "localization_5dof.png", dpi=180)
 
 
 def main(argv=None):
@@ -573,7 +481,7 @@ def main(argv=None):
     parser.add_argument("--max-nfev", type=int, default=150, help="LM evaluation limit per start (default: %(default)s)")
     display = parser.add_mutually_exclusive_group()
     display.add_argument("--no-show", action="store_true", help="Save plots without opening the Matplotlib window")
-    display.add_argument("--view-saved", action="store_true", help="Open Figure 1 from saved localization_poses.csv")
+    display.add_argument("--view-saved", action="store_true", help="Open both figures from saved localization_poses.csv")
     args = parser.parse_args(argv)
     if args.moment is None:
         args.moment = args.calibration.with_name(MOMENT_CSV.name)
@@ -600,8 +508,9 @@ def main(argv=None):
 
     inputs = (args.magnetic, args.calibration, args.moment, args.ground_truth, args.sensor_positions)
     summary_path = args.output_dir / "localization_summary.csv"
-    plot_path = args.output_dir / "localization_coordinates.png"
-    outputs = {path.resolve() for path in (poses_path, summary_path, plot_path)}
+    spatial_path = args.output_dir / "localization_3d.png"
+    pose_plot_path = args.output_dir / "localization_5dof.png"
+    outputs = {path.resolve() for path in (poses_path, summary_path, spatial_path, pose_plot_path)}
     if outputs & {path.resolve() for path in inputs if path is not None}:
         parser.error("Choose an output directory that will not overwrite an input CSV.")
 
@@ -648,7 +557,7 @@ def main(argv=None):
         args.output_dir.mkdir(parents=True, exist_ok=True)
         results.to_csv(poses_path, index=False)
         pd.DataFrame([summary]).to_csv(summary_path, index=False)
-        plot_localization(results, plot_path, window=not args.no_show)
+        plot_localization(results, args.output_dir, window=not args.no_show)
     except (OSError, ValueError, KeyError, RuntimeError, np.linalg.LinAlgError) as error:
         parser.exit(1, f"Error: {error}\n")
 
@@ -672,7 +581,8 @@ def main(argv=None):
         print(f"LM time across all samples: {summary['optimization_total_ms']:.3f} ms total.")
     print(f"Per-sample results: {poses_path.resolve()}")
     print(f"Summary: {summary_path.resolve()}")
-    print(f"XYZ comparison: {plot_path.resolve()}")
+    print(f"3D comparison: {spatial_path.resolve()}")
+    print(f"5-DOF comparison: {pose_plot_path.resolve()}")
     if not args.no_show:
         plt.show(block=True)
     return 0 if summary["n_converged"] else 1
